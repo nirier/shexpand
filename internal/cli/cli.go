@@ -8,6 +8,7 @@ import (
 	"shexpand/internal/analyzer"
 	"shexpand/internal/output"
 	"shexpand/internal/parser"
+	"shexpand/internal/tui"
 	"shexpand/pkg/model"
 	"slices"
 	"time"
@@ -51,6 +52,9 @@ func (cfg config) run(c *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if c.Name() == "tui" {
+		return tui.Run(c.Context(), r, cfg.opts.Level, analyze)
+	}
 	return output.Write(c.Context(), c.OutOrStdout(), c.ErrOrStderr(), r, c.Name(), cfg.print)
 }
 func New() *cobra.Command {
@@ -84,5 +88,6 @@ func New() *cobra.Command {
 	vars.Flags().BoolVar(&cfg.print.History, "history", false, "List assignment history")
 	vars.Flags().BoolVar(&cfg.print.Dependencies, "dependencies", false, "Show direct dependencies")
 	sub("sources", "Show the source dependency tree")
+	sub("tui", "Browse files, expansions and diagnostics interactively")
 	return root
 }
