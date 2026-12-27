@@ -34,6 +34,7 @@ type edit struct {
 	text string
 }
 type engine struct {
+	loader
 	Options
 	ctx     context.Context
 	env     environment.Env
@@ -64,9 +65,8 @@ func Analyze(ctx context.Context, opts Options, files ...*parser.File) (*model.R
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		a.visit(f, true)
-		if a.err != nil {
-			return nil, a.err
+		if err := a.entry(f); err != nil {
+			return nil, err
 		}
 	}
 	for name, locs := range a.refs {
@@ -148,8 +148,19 @@ func (a *engine) statement(s *syntax.Stmt) {
 		for _, x := range c.Assigns {
 			a.assign(x, "", "", len(c.Args) == 0)
 		}
+		var args []model.Result
 		for _, w := range c.Args {
-			a.word(w, true)
+			args = append(args, a.word(w, true))
+		}
+		if len(args) > 0 {
+			switch c.Args[0].Lit() {
+			case "source", ".":
+				a.source(c, args)
+			case "eval", "trap":
+				a.warn(c, model.Unresolved, "dynamic code disabled")
+			case "":
+				a.warn(c, model.Unknown, "dynamic command name")
+			}
 		}
 	case *syntax.DeclClause:
 		flags := ""

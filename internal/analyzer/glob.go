@@ -3,7 +3,7 @@ package analyzer
 import (
 	"fmt"
 	"io/fs"
-	"os"
+
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,12 +16,7 @@ func (a *engine) readDir(name string) ([]fs.DirEntry, error) {
 	if !filepath.IsLocal(name) {
 		return nil, fmt.Errorf("glob outside root")
 	}
-	root, err := os.OpenRoot(a.Root)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	dir, err := root.Open(name)
+	dir, err := a.root.Open(name)
 	if err != nil {
 		return nil, err
 	}

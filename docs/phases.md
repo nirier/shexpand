@@ -10,3 +10,7 @@
 ## Phase 3 · Safe expansion and arrays
 
 参数操作符、算术、数组、花括号、主目录与字段测试通过。适配 NoUnset 对前缀枚举的限制。
+
+## Phase 4 · Confined recursive source analysis
+
+默认 Level 4，按文件目录加载，缓存 AST。go test ./... 已覆盖不同环境重复加载、环、缺失、动态路径、越界与符号链接。
