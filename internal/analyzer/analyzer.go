@@ -34,6 +34,7 @@ type edit struct {
 	text string
 }
 type engine struct {
+	flow
 	loader
 	Options
 	ctx     context.Context
@@ -53,7 +54,7 @@ func Analyze(ctx context.Context, opts Options, files ...*parser.File) (*model.R
 		return nil, fmt.Errorf("level must be 0..5")
 	}
 	r := &model.Report{Version: "1.0", Confidence: "high", Graph: map[string][]string{}, Variables: map[string]model.Variable{}, Sources: []model.Source{}, Results: []model.Result{}, Unresolved: []model.Result{}, Diagnostics: []model.Result{}, Assignments: []model.Assignment{}}
-	a := &engine{Options: opts, ctx: ctx, report: r, env: environment.Env{}, refs: map[string][]model.Location{}}
+	a := &engine{flow: flow{funcs: map[string]function{}}, Options: opts, ctx: ctx, report: r, env: environment.Env{}, refs: map[string][]model.Location{}}
 	if opts.On("expand-env") {
 		env, err := opts.Inputs.Load(ctx)
 		if err != nil {
@@ -130,19 +131,17 @@ func (a *engine) warn(n syntax.Node, status model.Status, reason string) {
 	a.report.Diagnostics = append(a.report.Diagnostics, r)
 	a.record(r)
 }
-func (a *engine) stmts(ss []*syntax.Stmt) {
+func (a *engine) stmts(ss []*syntax.Stmt) truth {
+	result := maybe
 	for _, s := range ss {
+		result = a.stmt(s)
 		if a.err != nil {
-			return
+			break
 		}
-		if a.ctx.Err() != nil {
-			a.err = a.ctx.Err()
-			return
-		}
-		a.statement(s)
 	}
+	return result
 }
-func (a *engine) statement(s *syntax.Stmt) {
+func (a *engine) statement(s *syntax.Stmt) truth {
 	switch c := s.Cmd.(type) {
 	case *syntax.CallExpr:
 		for _, x := range c.Assigns {
@@ -152,16 +151,7 @@ func (a *engine) statement(s *syntax.Stmt) {
 		for _, w := range c.Args {
 			args = append(args, a.word(w, true))
 		}
-		if len(args) > 0 {
-			switch c.Args[0].Lit() {
-			case "source", ".":
-				a.source(c, args)
-			case "eval", "trap":
-				a.warn(c, model.Unresolved, "dynamic code disabled")
-			case "":
-				a.warn(c, model.Unknown, "dynamic command name")
-			}
-		}
+		return a.call(c, args)
 	case *syntax.DeclClause:
 		flags := ""
 		for _, x := range c.Args {
@@ -176,8 +166,9 @@ func (a *engine) statement(s *syntax.Stmt) {
 			a.assign(x, c.Variant.Value, flags, true)
 		}
 	default:
-		a.warn(s, model.Skipped, "control flow or unsupported statement")
+		return a.control(s)
 	}
+	return maybe
 }
 func (a *engine) save(v model.Variable) {
 	if old := a.env[v.Name]; old.IsReadonly {

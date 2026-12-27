@@ -14,3 +14,7 @@
 ## Phase 4 · Confined recursive source analysis
 
 默认 Level 4，按文件目录加载，缓存 AST。go test ./... 已覆盖不同环境重复加载、环、缺失、动态路径、越界与符号链接。
+
+## Phase 5 · Static control flow and scope joins
+
+go test ./... 已验证已知与未知分支、条件 source、循环、管道隔离、函数局部作用域和短路。
