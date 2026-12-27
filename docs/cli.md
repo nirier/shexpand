@@ -8,3 +8,5 @@
 | shexpand tui FILE... | 浏览文件、代码与诊断 |
 
 使用 --help 查看选项，--version 查看版本。--level 0 只检查语法并保留输入原文。
+
+Level 1 读取环境，Level 2 跟踪脚本赋值。--env-prefix PATH 只导入 PATH 开头的宿主变量。--no-host-env 完全关闭宿主变量导入。--env-file 可重复，每行 NAME=value，可加 export 和成对外层引号，值不求值。--env 可重复，优先级最高。
