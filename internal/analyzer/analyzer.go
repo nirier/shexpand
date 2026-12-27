@@ -45,6 +45,9 @@ type engine struct {
 }
 
 func Analyze(ctx context.Context, opts Options, files ...*parser.File) (*model.Report, error) {
+	if opts.On("expand-glob") && opts.Root == "" {
+		return nil, fmt.Errorf("--expand-glob requires --root")
+	}
 	if opts.Level < 0 || opts.Level > 5 {
 		return nil, fmt.Errorf("level must be 0..5")
 	}
@@ -185,6 +188,10 @@ func (a *engine) assign(x *syntax.Assign, kind, flags string, persist bool) {
 	v.IsExported = v.IsExported || kind == "export" || strings.Contains(flags, "x")
 	v.IsReadonly = v.IsReadonly || kind == "readonly" || strings.Contains(flags, "r")
 	v.IsLocal = v.IsLocal || kind == "local"
+	if x.Array != nil || x.Index != nil || v.IsArray || strings.ContainsAny(flags, "aA") {
+		a.array(x, v, flags, persist)
+		return
+	}
 	r := model.Result{Status: model.Resolved}
 	if x.Value != nil {
 		r = a.word(x.Value, false)
@@ -192,10 +199,7 @@ func (a *engine) assign(x *syntax.Assign, kind, flags string, persist bool) {
 	if !persist || !a.On("expand-variables") {
 		return
 	}
-	if x.Array != nil || x.Index != nil {
-		a.warn(x, model.Skipped, "array assignment")
-		return
-	}
+
 	if x.Naked {
 		r = v.Result
 		if r.Status == "" {

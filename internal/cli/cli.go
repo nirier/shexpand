@@ -46,7 +46,8 @@ func New() *cobra.Command {
 	}
 	root := &cobra.Command{Use: "shexpand FILE...", Short: "Statically expand Bash without executing commands", Version: "0.1.0", Args: cobra.MinimumNArgs(1), RunE: run, SilenceUsage: true}
 	f := root.PersistentFlags()
-	f.IntVar(&opts.Level, "level", 2, "Expansion level (0..5)")
+	f.IntVar(&opts.Level, "level", 3, "Expansion level (0..5)")
+	f.StringVar(&opts.Root, "root", "", "Constrain source and glob access")
 	f.DurationVar(&timeout, "timeout", 5*time.Second, "Analysis time budget")
 	f.StringArrayVar(&opts.Inputs.Values, "env", nil, "Supply NAME=value (repeatable)")
 	f.StringArrayVar(&opts.Inputs.Files, "env-file", nil, "Import literal NAME=value pairs")
