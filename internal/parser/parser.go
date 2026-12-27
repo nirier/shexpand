@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -103,4 +104,41 @@ func Parse(ctx context.Context, name string, r io.Reader) (*File, error) {
 		return nil, err
 	}
 	return &File{name, src, tree}, nil
+}
+
+// LoadRoot confines explicitly rooted entry files before any bytes are read.
+func LoadRoot(ctx context.Context, name, dir string, stdin io.Reader) (*File, error) {
+	if dir == "" || name == "-" {
+		return Load(ctx, name, stdin)
+	}
+	base, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	path, err := filepath.Abs(name)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("%s: entry outside root", name)
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	info, err := root.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: expected regular file", name)
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return Parse(ctx, name, f)
 }

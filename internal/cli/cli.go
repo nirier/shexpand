@@ -6,49 +6,63 @@ import (
 	"github.com/spf13/cobra"
 	"maps"
 	"shexpand/internal/analyzer"
+	"shexpand/internal/output"
 	"shexpand/internal/parser"
+	"shexpand/pkg/model"
 	"slices"
 	"time"
 )
 
-func New() *cobra.Command {
-	var opts analyzer.Options
-	var timeout time.Duration
-	run := func(c *cobra.Command, args []string) error {
-		ctx, cancel := context.WithTimeout(c.Context(), timeout)
-		defer cancel()
-		opts.Flags = map[string]bool{}
-		for name := range analyzer.Levels {
-			if c.Flags().Changed(name) {
-				opts.Flags[name], _ = c.Flags().GetBool(name)
-			}
+type config struct {
+	opts    analyzer.Options
+	print   output.Options
+	timeout time.Duration
+}
+
+func (cfg config) run(c *cobra.Command, args []string) error {
+	if !slices.Contains([]string{"terminal", "plain", "json", "diff", "bash"}, cfg.print.Format) {
+		return fmt.Errorf("unknown format %q", cfg.print.Format)
+	}
+	if cfg.timeout <= 0 {
+		return fmt.Errorf("timeout must be positive")
+	}
+	cfg.opts.Flags = map[string]bool{}
+	for name := range analyzer.Levels {
+		if c.Flags().Changed(name) {
+			cfg.opts.Flags[name], _ = c.Flags().GetBool(name)
 		}
+	}
+	analyze := func(ctx context.Context, level int) (*model.Report, error) {
+		ctx, cancel := context.WithTimeout(ctx, cfg.timeout)
+		defer cancel()
+		opts := cfg.opts
+		opts.Level = level
 		var files []*parser.File
 		for _, path := range args {
-			f, err := parser.Load(ctx, path, c.InOrStdin())
+			f, err := parser.LoadRoot(ctx, path, opts.Root, c.InOrStdin())
 			if err != nil {
-				return err
+				return nil, err
 			}
 			files = append(files, f)
 		}
-		r, err := analyzer.Analyze(ctx, opts, files...)
-		if err != nil {
-			return err
-		}
-		for _, f := range r.Files {
-			if f.Entry {
-				if _, err = fmt.Fprint(c.OutOrStdout(), f.Expanded); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+		return analyzer.Analyze(ctx, opts, files...)
 	}
+	r, err := analyze(c.Context(), cfg.opts.Level)
+	if err != nil {
+		return err
+	}
+	return output.Write(c.Context(), c.OutOrStdout(), c.ErrOrStderr(), r, c.Name(), cfg.print)
+}
+func New() *cobra.Command {
+	var cfg config
+	opts := &cfg.opts
+	run := func(c *cobra.Command, args []string) error { return cfg.run(c, args) }
 	root := &cobra.Command{Use: "shexpand FILE...", Short: "Statically expand Bash without executing commands", Version: "0.1.0", Args: cobra.MinimumNArgs(1), RunE: run, SilenceUsage: true}
 	f := root.PersistentFlags()
 	f.IntVar(&opts.Level, "level", 4, "Expansion level (0..5)")
 	f.StringVar(&opts.Root, "root", "", "Constrain source and glob access")
-	f.DurationVar(&timeout, "timeout", 5*time.Second, "Analysis time budget")
+	f.StringVar(&cfg.print.Format, "format", "terminal", "terminal, plain, json, diff or bash")
+	f.DurationVar(&cfg.timeout, "timeout", 5*time.Second, "Analysis time budget")
 	f.StringArrayVar(&opts.Inputs.Values, "env", nil, "Supply NAME=value (repeatable)")
 	f.StringArrayVar(&opts.Inputs.Files, "env-file", nil, "Import literal NAME=value pairs")
 	f.BoolVar(&opts.Inputs.NoHost, "no-host-env", false, "Ignore host environment")
@@ -60,6 +74,15 @@ func New() *cobra.Command {
 		}
 		f.Bool(name, false, help)
 	}
-	root.AddCommand(&cobra.Command{Use: "expand FILE...", Aliases: []string{"analyze"}, Short: "Expand Bash files or - for stdin", Args: root.Args, RunE: run})
+	sub := func(name, help string) *cobra.Command {
+		cmd := &cobra.Command{Use: name + " FILE...", Short: help, Args: root.Args, RunE: run}
+		root.AddCommand(cmd)
+		return cmd
+	}
+	sub("expand", "Expand Bash files or - for stdin").Aliases = []string{"analyze"}
+	vars := sub("vars", "Inspect variable origins and references")
+	vars.Flags().BoolVar(&cfg.print.History, "history", false, "List assignment history")
+	vars.Flags().BoolVar(&cfg.print.Dependencies, "dependencies", false, "Show direct dependencies")
+	sub("sources", "Show the source dependency tree")
 	return root
 }

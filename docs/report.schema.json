@@ -1,0 +1,227 @@
+{
+  "type": "object",
+  "required": [
+    "schema_version",
+    "files",
+    "source_dependencies",
+    "variables",
+    "assignments",
+    "dependency_graph",
+    "confidence",
+    "expansion_results",
+    "unresolved_expressions",
+    "diagnostics"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/file"
+      }
+    },
+    "source_dependencies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "variables": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/variable"
+      }
+    },
+    "assignments": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/assignment"
+      }
+    },
+    "dependency_graph": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "confidence": {
+      "type": "string"
+    },
+    "expansion_results": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/result"
+      }
+    },
+    "unresolved_expressions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/result"
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/result"
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "file": {
+      "type": "object",
+      "required": [
+        "path",
+        "original",
+        "expanded",
+        "entry"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "original": {
+          "type": "string"
+        },
+        "expanded": {
+          "type": "string"
+        },
+        "entry": {
+          "type": "boolean"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "file",
+        "line",
+        "column",
+        "status",
+        "value",
+        "original"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "column": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "RESOLVED",
+            "PARTIALLY_RESOLVED",
+            "UNRESOLVED",
+            "UNKNOWN",
+            "ERROR",
+            "SKIPPED"
+          ]
+        },
+        "value": {
+          "type": "string"
+        },
+        "original": {
+          "type": "string"
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "file",
+        "line",
+        "column",
+        "path",
+        "status",
+        "depth"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "column": {
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "RESOLVED",
+            "PARTIALLY_RESOLVED",
+            "UNRESOLVED",
+            "UNKNOWN",
+            "ERROR",
+            "SKIPPED"
+          ]
+        },
+        "depth": {
+          "type": "integer"
+        }
+      }
+    },
+    "assignment": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/result"
+        },
+        {
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "variable": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/result"
+        },
+        {
+          "type": "object",
+          "required": [
+            "name",
+            "origin",
+            "type",
+            "confidence"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "origin": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "confidence": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -18,3 +18,7 @@
 ## Phase 5 · Static control flow and scope joins
 
 go test ./... 已验证已知与未知分支、条件 source、循环、管道隔离、函数局部作用域和短路。
+
+## Phase 6 · Versioned reports and CLI views
+
+实现 Bash 二次语法检查、逐行差异、变量视图与 JSON Schema。go test ./... 已通过 CLI 模拟输入、引号与 heredoc 检查。
