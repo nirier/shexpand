@@ -16,10 +16,12 @@ import (
 )
 
 type Options struct {
-	Level  int
-	Inputs environment.Inputs
-	Root   string
-	Flags  map[string]bool
+	Level                  int
+	Inputs                 environment.Inputs
+	Root                   string
+	Flags                  map[string]bool
+	SourceMaps, SourceDirs []string
+	SourceGroups           []string
 }
 
 // Levels defines the first level enabling each option. Glob is opt-in only.
@@ -54,6 +56,7 @@ type engine struct {
 	flow
 	loader
 	Options
+	paths       sourcePaths
 	ctx         context.Context
 	env         environment.Env
 	report      *model.Report
@@ -80,6 +83,9 @@ func Analyze(ctx context.Context, opts Options, files ...*parser.File) (*model.R
 		Diagnostics: []model.Result{}, Assignments: []model.Assignment{},
 	}
 	a := &engine{flow: flow{funcs: map[string]function{}}, Options: opts, ctx: ctx, report: r, env: environment.Env{}, refs: map[string][]model.Location{}}
+	if err := a.paths.configure(ctx, opts); err != nil {
+		return nil, err
+	}
 	if opts.On("expand-env") {
 		env, err := opts.Inputs.Load(ctx)
 		if err != nil {

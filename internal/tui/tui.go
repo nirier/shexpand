@@ -1,4 +1,4 @@
-// Package tui provides an interactive, read-only report browser.
+// Package tui provides an interactive report browser.
 package tui
 
 import (
@@ -16,31 +16,36 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 
+	"shexpand/internal/analyzer"
 	"shexpand/internal/output"
 	"shexpand/pkg/model"
 )
 
-type refresh func(context.Context, int) (*model.Report, error)
+type refresh func(context.Context, analyzer.Options) (*model.Report, error)
 type browser struct {
 	ctx                         context.Context
 	load                        refresh
 	r                           *model.Report
-	level, width, height, focus int
+	opts                        analyzer.Options
+	editor                      sourceEditor
+	groups                      []string
+	nav                         navigation
+	width, height, focus        int
 	pos                         [4]int
 	mode, detail, query, notice string
 	search, busy                bool
 }
 type loaded struct {
-	level int
-	r     *model.Report
-	err   error
+	opts analyzer.Options
+	r    *model.Report
+	err  error
 }
 
-func Run(ctx context.Context, r *model.Report, level int, load refresh) error {
+func Run(ctx context.Context, r *model.Report, opts analyzer.Options, load refresh) error {
 	if !term.IsTerminal(os.Stdout.Fd()) || !term.IsTerminal(os.Stdin.Fd()) {
 		return fmt.Errorf("tui requires an interactive terminal")
 	}
-	m := browser{ctx: ctx, r: r, level: level, mode: "Variables", load: load}
+	m := browser{ctx: ctx, r: r, opts: opts, mode: "Variables", load: load}
 	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithEnvironment([]string{"TERM=xterm-256color"})).Run()
 	return err
 }
@@ -49,20 +54,66 @@ func (b browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
 	case tea.WindowSizeMsg:
 		b.width, b.height = x.Width, x.Height
+	case groupsListed:
+		b.busy = false
+		if x.err != nil {
+			b.notice = x.err.Error()
+			break
+		}
+		b.notice, b.mode, b.groups = "", "Groups", x.names
+		b.focus, b.pos[3], b.nav.start[3] = 3, 0, 0
+		b.search = false
+		b.nav = navigation{start: b.nav.start}
+	case groupDetails:
+		b.busy = false
+		if x.err != nil {
+			b.notice = x.err.Error()
+			break
+		}
+		b.focus, b.pos[3], b.nav.start[3] = 3, 0, 0
+		b.notice, b.mode, b.search = "", "Group", false
+		b.detail = x.name + "\n" + strings.Join(ruleRows(x.rules.Maps, x.rules.Dirs), "\n")
+	case groupSaved:
+		b.saved(x)
 	case loaded:
 		b.busy = false
 		if x.err != nil {
 			b.notice = x.err.Error()
 		} else {
-			b.r, b.level = x.r, x.level
+			changedGroups := !slices.Equal(b.opts.SourceGroups, x.opts.SourceGroups)
+			b.r, b.opts = x.r, x.opts
 			b.pos = [4]int{}
+			b.nav = navigation{}
 			b.notice = ""
-			b.mode = "Variables"
+			if b.editor.kind != "" || changedGroups || b.mode == "Groups" {
+				b.editor = sourceEditor{}
+				b.focus, b.mode = 3, "Sources"
+				if !b.opts.On("resolve-source") {
+					b.notice = "Source resolution disabled"
+				}
+			} else if b.mode != "Sources" {
+				b.mode = "Variables"
+			}
+		}
+	case completions:
+		if b.editor.pending == x.request {
+			b.editor.pending = nil
+			b.editor.matches = x.matches
+			b.notice = x.notice
+			b.editor.next()
+		}
+	case tea.PasteMsg:
+		if b.editor.kind != "" && !b.busy {
+			b.editor.insert(clean(x.Content))
+			b.notice = ""
 		}
 	case tea.KeyPressMsg:
 		key := x.String()
 		if key == "ctrl+c" {
 			return b, tea.Quit
+		}
+		if b.editor.kind != "" {
+			return b.editSource(x)
 		}
 		if b.search {
 			switch key {
@@ -80,33 +131,39 @@ func (b browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				b.query += x.Text
 			}
 			b.pos[3] = 0
+			b.nav.start[3] = 0
 			return b, nil
 		}
+		if b.navigate(key) {
+			return b, nil
+		}
+		if b.focus == 3 && b.mode == "Groups" && (key == "enter" || key == "a" || key == "x" || key == "space") {
+			return b.selectGroup(key)
+		}
 		switch key {
+		case "p":
+			if !b.busy {
+				b.busy = true
+				b.notice = "Reading groups…"
+				return b, listGroups
+			}
+		case "m", "i", "w":
+			if !b.busy {
+				b.editor.kind = map[string]string{"m": "source-map", "i": "source-dir", "w": "save-group"}[key]
+				b.notice = ""
+			}
 		case "q":
 			return b, tea.Quit
 		case "h", "left":
 			b.focus = (b.focus + 3) % 4
 		case "tab", "l", "right":
 			b.focus = (b.focus + 1) % 4
-		case "k", "up", "j", "down":
-			delta := 1
-			if key == "k" || key == "up" {
-				delta = -1
-			}
-			i := b.focus
-			b.pos[i] = max(0, min(len(b.rows(i))-1, b.pos[i]+delta))
-			if i == 0 {
-				b.pos[1], b.pos[2] = 0, 0
-			}
-			if i == 1 || i == 2 {
-				b.pos[3-i] = b.pos[i]
-			}
-		case "v", "s", "u", "d", "/", "esc":
+		case "v", "s", "u", "d", "/", "?", "esc":
 			b.focus = 3
 			b.pos[3] = 0
+			b.nav.start[3] = 0
 			b.query = ""
-			b.mode = map[string]string{"v": "Variables", "s": "Sources", "u": "Unresolved", "d": "Diff", "/": "Search", "esc": "Variables"}[key]
+			b.mode = map[string]string{"v": "Variables", "s": "Sources", "u": "Unresolved", "d": "Diff", "/": "Search", "?": "Help", "esc": "Variables"}[key]
 			b.search = key == "/"
 		case "enter":
 			switch b.focus {
@@ -117,6 +174,7 @@ func (b browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				b.detail = b.line()
 				b.focus = 3
 				b.pos[3] = 0
+				b.nav.start[3] = 0
 			case 3:
 				if b.mode == "Variables" || b.mode == "Search" {
 					rows := b.rows(3)
@@ -126,6 +184,7 @@ func (b browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 							b.mode = "Definition"
 							b.detail = output.Variable(b.r, v, output.Options{History: true, Dependencies: true})
 							b.pos[3] = 0
+							b.nav.start[3] = 0
 						}
 					}
 				}
@@ -134,19 +193,32 @@ func (b browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if b.busy {
 				return b, nil
 			}
-			level := b.level
+			opts := b.opts
 			if key == "+" {
-				level = min(5, level+1)
+				opts.Level = min(5, opts.Level+1)
 			} else if key == "-" {
-				level = max(0, level-1)
+				opts.Level = max(0, opts.Level-1)
 			}
-			b.busy = true
-			b.notice = "Analyzing…"
-			return b, func() tea.Msg { r, err := b.load(b.ctx, level); return loaded{level, r, err} }
+			return b.reload(opts)
 		}
 	}
 	return b, nil
 }
+
+func (b browser) reload(opts analyzer.Options) (tea.Model, tea.Cmd) {
+	b.busy = true
+	b.notice = "Analyzing…"
+	return b, func() tea.Msg {
+		if b.editor.kind != "" {
+			if err := b.validateSource(); err != nil {
+				return loaded{err: err}
+			}
+		}
+		r, err := b.load(b.ctx, opts)
+		return loaded{opts, r, err}
+	}
+}
+
 func (b browser) line() string {
 	var rows []string
 	for _, x := range b.r.Results {
@@ -174,7 +246,26 @@ func (b browser) rows(panel int) []string {
 		return strings.Split(f.Expanded, "\n")
 	case 3:
 		switch b.mode {
-		case "Line", "Definition":
+		case "Groups":
+			return b.groupRows()
+		case "Help":
+			rows = []string{
+				"Tab h/l  focus panel    j/k  move    gg/G  first/last",
+				"10j  move 10 lines    42G or 42gg  go to line 42",
+				"Ctrl+d/u  half page    Ctrl+f/b or PgDn/PgUp  page",
+				"H/M/L  top/middle/bottom    zt/zz/zb  align cursor",
+				"Enter  inspect    /  search    +/-  level    r  reload",
+				"v  variables    s  sources    u  issues    d  diff",
+				"m  map FROM=TO    i  add source directory",
+				"w  save paths as group    p  select saved groups",
+				"Tab  complete/cycle    Right  accept    Enter  apply",
+				"Esc  cancel/back    Ctrl+u  clear input    q  quit",
+			}
+			for _, name := range b.opts.SourceGroups {
+				rows = append(rows, "--source-group "+name)
+			}
+			rows = append(rows, ruleRows(b.opts.SourceMaps, b.opts.SourceDirs)...)
+		case "Group", "Line", "Definition":
 			return strings.Split(b.detail, "\n")
 		case "Diff":
 			return strings.Split(output.Diff(f), "\n")
@@ -224,7 +315,7 @@ func (b browser) panel(i, w, h int) string {
 		style = style.BorderForeground(lip.Color("#51D5C0"))
 	}
 	body := []string{accent.Render(ansi.Truncate(head, w-2, "…"))}
-	start := max(0, pos-h+4)
+	start := b.windowStart(i, len(rows), h-3)
 	for j := start; j < min(len(rows), start+h-3); j++ {
 		text := clean(rows[j])
 		if i == 1 || i == 2 {
@@ -243,12 +334,31 @@ func (b browser) View() tea.View {
 	if w < 64 || h < 15 {
 		return tea.NewView("shexpand · enlarge terminal to 64×15 · q quit")
 	}
-	header := fmt.Sprintf(" shexpand   L%d   %d unresolved   %s  %s", b.level, len(b.r.Unresolved), clean(b.notice), clean(b.r.Files[b.pos[0]].Path))
+	groupLabel := ""
+	if len(b.opts.SourceGroups) != 0 {
+		groupLabel = "[" + clean(strings.Join(b.opts.SourceGroups, ", ")) + "]  "
+	}
+	header := fmt.Sprintf(" shexpand   L%d   %d unresolved   %s  %s%s", b.opts.Level, len(b.r.Unresolved), clean(b.notice), groupLabel, clean(b.r.Files[b.pos[0]].Path))
 	left := max(15, w/5)
 	middle := (w - left) / 2
-	top := (h - 2) * 2 / 3
+	top := b.topHeight()
 	main := lip.JoinHorizontal(lip.Top, b.panel(0, left, top), b.panel(1, middle, top), b.panel(2, w-left-middle, top))
-	help := " q quit · Tab focus · j/k move · Enter inspect · +/- level · / find · d diff · v vars · s tree · u issues · r reload"
+	help := " ? help · q quit · s tree · m map · i dir · w save · p groups · Tab focus · j/k gg/G · ^d/^u scroll · Enter inspect · / find · r reload"
+	if b.focus == 3 && b.mode == "Groups" {
+		help = " Enter switch · a add · x unload all · Space view · Esc back"
+	} else if b.mode == "Group" {
+		help = " p groups · j/k move · Esc back"
+	}
+	if b.editor.kind != "" {
+		header = b.editor.prompt(w)
+		help = " Tab cycle · → accept · Enter apply · Esc cancel · ^u clear"
+		if b.editor.kind == "save-group" {
+			help = " Tab names · Enter save · Esc cancel · ^u clear"
+		}
+		if b.notice != "" {
+			help = " " + clean(b.notice)
+		}
+	}
 	view := tea.NewView(strings.Join([]string{accent.Render(ansi.Truncate(header, w, "…")), main, b.panel(3, w, h-2-top), ansi.Truncate(help, w, "…")}, "\n"))
 	view.AltScreen = true
 	return view

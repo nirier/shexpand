@@ -53,7 +53,7 @@ func (a *engine) entry(f *parser.File) error {
 			if _, err = root.Stat(key); err != nil {
 				return err
 			}
-			a.active[key] = true
+			a.active[path] = true
 		}
 	}
 	a.visit(f, true)
@@ -90,34 +90,12 @@ func (a *engine) source(c *syntax.CallExpr, args []model.Result) {
 		fail(model.Error, err.Error())
 		return
 	}
-	path := edge.Path
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(dir, path)
-	}
-	key, err := filepath.Rel(a.base, path)
-	if err != nil || !filepath.IsLocal(key) {
-		fail(model.Error, "source outside root")
+	edge.Operand = edge.Path
+	var f *parser.File
+	edge.Path, f, err = a.findSource(edge.Operand, dir)
+	if err != nil {
+		fail(model.Error, err.Error())
 		return
-	}
-	edge.Path = filepath.Join(a.base, key)
-	if a.active[key] {
-		fail(model.Error, "source cycle")
-		return
-	}
-	f := a.cache[key]
-	if f == nil {
-		fd, err := parser.OpenRegular(a.root, key)
-		if err != nil {
-			fail(model.Error, err.Error())
-			return
-		}
-		f, err = parser.Parse(a.ctx, edge.Path, fd)
-		fd.Close()
-		if err != nil {
-			fail(model.Error, err.Error())
-			return
-		}
-		a.cache[key] = f
 	}
 	a.bytes += len(f.Text)
 	if a.bytes > 8<<20 {
@@ -129,9 +107,9 @@ func (a *engine) source(c *syntax.CallExpr, args []model.Result) {
 		edge.Reason = "conditional source"
 	}
 	a.report.Sources = append(a.report.Sources, edge)
-	a.active[key] = true
+	a.active[edge.Path] = true
 	a.sourceDepth++
 	a.visit(f, false)
 	a.sourceDepth--
-	delete(a.active, key)
+	delete(a.active, edge.Path)
 }

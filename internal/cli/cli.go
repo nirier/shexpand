@@ -44,11 +44,9 @@ func (cfg config) run(c *cobra.Command, args []string) error {
 			cfg.opts.Flags[name], _ = c.Flags().GetBool(name)
 		}
 	}
-	analyze := func(ctx context.Context, level int) (*model.Report, error) {
+	analyze := func(ctx context.Context, opts analyzer.Options) (*model.Report, error) {
 		ctx, cancel := context.WithTimeout(ctx, cfg.timeout)
 		defer cancel()
-		opts := cfg.opts
-		opts.Level = level
 		var files []*parser.File
 		size := 0
 		for _, path := range args {
@@ -64,12 +62,12 @@ func (cfg config) run(c *cobra.Command, args []string) error {
 		}
 		return analyzer.Analyze(ctx, opts, files...)
 	}
-	r, err := analyze(c.Context(), cfg.opts.Level)
+	r, err := analyze(c.Context(), cfg.opts)
 	if err != nil {
 		return err
 	}
 	if c.Name() == "tui" {
-		return tui.Run(c.Context(), r, cfg.opts.Level, analyze)
+		return tui.Run(c.Context(), r, cfg.opts, analyze)
 	}
 	return output.Write(c.Context(), output.Terminal(c.OutOrStdout()), output.Terminal(c.ErrOrStderr()), r, c.Name(), cfg.print)
 }
@@ -77,10 +75,16 @@ func New() *cobra.Command {
 	var cfg config
 	opts := &cfg.opts
 	run := func(c *cobra.Command, args []string) error { return cfg.run(c, args) }
-	root := &cobra.Command{Use: "shexpand FILE...", Short: "Statically expand Bash without executing commands", Version: "0.1.0", Args: cobra.MinimumNArgs(1), RunE: run, SilenceUsage: true}
+	root := &cobra.Command{Use: "shexpand FILE...", Short: "Statically expand Bash without executing commands", Version: "0.2.0", Args: cobra.MinimumNArgs(1), RunE: run, SilenceUsage: true}
 	f := root.PersistentFlags()
 	f.IntVar(&opts.Level, "level", 4, "Expansion level (0..5)")
 	f.StringVar(&opts.Root, "root", "", "Constrain source and glob access")
+	f.StringArrayVar(&opts.SourceMaps, "source-map", nil, "Remap source path prefix FROM=TO inside root (repeatable)")
+	f.StringArrayVar(&opts.SourceDirs, "source-dir", nil, "Search DIR inside root for missing sources (repeatable)")
+	_ = root.MarkPersistentFlagDirname("source-dir")
+	f.StringArrayVar(&opts.SourceGroups, "source-group", nil, "Load saved source group NAME (repeatable)")
+	_ = root.RegisterFlagCompletionFunc("source-group", completeGroup)
+	root.AddCommand(groupCommand(opts))
 	f.StringVar(&cfg.print.Format, "format", "terminal", "terminal, plain, json, diff or bash")
 	f.DurationVar(&cfg.timeout, "timeout", 5*time.Second, "Analysis time budget")
 	f.StringArrayVar(&opts.Inputs.Values, "env", nil, "Supply NAME=value (repeatable)")

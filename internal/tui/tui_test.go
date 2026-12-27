@@ -8,12 +8,13 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"shexpand/internal/analyzer"
 	"shexpand/pkg/model"
 )
 
 func TestBrowser(t *testing.T) {
 	r := &model.Report{Files: []*model.File{{Path: "a", Entry: true, Original: "x=$A", Expanded: "x=ok"}, {Path: "b"}}, Variables: map[string]model.Variable{"A": {Name: "A"}}, Results: []model.Result{{Original: "$A", Value: "ok", Location: model.Location{File: "a", Line: 1}}}}
-	b := browser{ctx: t.Context(), width: 110, height: 28, mode: "Variables", r: r, level: 4, load: func(context.Context, int) (*model.Report, error) { return r, nil }}
+	b := browser{ctx: t.Context(), width: 110, height: 28, mode: "Variables", r: r, opts: analyzer.Options{Level: 4}, load: func(context.Context, analyzer.Options) (*model.Report, error) { return r, nil }}
 	key := func(k rune) tea.Cmd {
 		m, cmd := b.Update(tea.KeyPressMsg{Code: k})
 		b = m.(browser)
@@ -56,7 +57,7 @@ func TestBrowser(t *testing.T) {
 	}
 	cmd := key('+')
 	m, _ = b.Update(cmd())
-	if m.(browser).level != 5 {
+	if m.(browser).opts.Level != 5 {
 		t.Fatal("level")
 	}
 	if clean("\x1b]52;xyz\a") != " ]52;xyz " {

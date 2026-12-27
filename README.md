@@ -27,6 +27,23 @@ ARTIFACT="/data/simu/gcc14/${VERSION}"
 
 `VERSION` 需要执行命令才能获得，状态为 `UNRESOLVED`。`ARTIFACT` 的目录已知，状态为 `PARTIALLY_RESOLVED`。**预览仍然可能包含危险代码，禁止将输出传给 Shell 执行。** 对不可信输入建议使用 `--no-host-env` 和尽可能小的 `--root`，敏感信息可能通过引用进入报告。
 
+## 在本地查找 source 文件
+
+脚本引用了其他机器的路径时，可以把目录前缀映射到本地，也可以给缺失文件指定备用搜索目录。
+
+```sh
+bin/shexpand sources --root . --source-map /company/config=./config --source-dir ./fallback scripts/build.sh
+```
+
+在 TUI 按 `s` 选择依赖，再按 `m` 添加映射、`i` 添加搜索目录。按 Tab 补全，Enter 应用并重新分析。按 `w` 将当前配置保存为命名分组，下次按 `p` 选择并加载。也可从命令行复用同一分组。
+
+```sh
+bin/shexpand group save work --source-map /company/config=./config --source-dir ./fallback
+bin/shexpand tui --root . --source-group work scripts/build.sh
+```
+
+分组保存在用户配置目录，按需加载。按 `?` 查看快捷键，详见[路径匹配顺序、分组和 Vim 导航](docs/cli.md)。
+
 ## 展开级别
 
 | --level | 增加的分析能力 |

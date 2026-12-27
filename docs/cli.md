@@ -6,6 +6,7 @@
 | shexpand vars FILE... | 查看变量、历史与依赖 |
 | shexpand sources FILE... | 查看 source 树 |
 | shexpand tui FILE... | 浏览文件、代码与诊断 |
+| shexpand group | 管理持久化的 source 映射与搜索目录 |
 
 使用 --help 查看选项，--version 查看版本。--level 0 只检查语法并保留输入原文。
 
@@ -20,6 +21,88 @@ Level 1 读取环境，Level 2 跟踪脚本赋值。--env-prefix PATH 只导入 
 - vars --history --dependencies 查看来源、引用位置、历史和直接依赖。
 - sources 按加载次序显示依赖树与可能的分支。
 
+## source 路径
+
+例如，项目根目录下有 `scripts/build.sh`、`config/common.sh` 和 `fallback/env.sh`。脚本中写了 `source /company/server/config/common.sh` 和 `. env.sh`，在项目根目录执行以下命令即可查看本地解析结果。
+
+```sh
+shexpand sources --root . \
+  --source-map /company/server/config=./config \
+  --source-dir ./fallback scripts/build.sh
+```
+
+两个选项都可以重复使用，适用于各子命令。映射目标和搜索目录的相对路径以启动 shexpand 时的工作目录为基准。带空格的参数在命令行中需要加引号。
+
+1. 开启 source 解析后（默认 Level 4 起），先展开路径变量。动态路径仍标记为 UNKNOWN。相对路径从包含该命令的脚本目录解析，标准输入从显式根或当前目录解析。
+2. `--source-map FROM=TO` 按完整路径分量匹配文件或目录前缀。绝对 FROM 匹配绝对路径，相对 FROM 匹配脚本中展开后的相对路径。最长前缀优先，同长度时后添加的规则优先。只替换一次，命中后直接使用新路径。也可以精确映射单个文件，例如 `--source-map /remote/env.sh=./config/dev.sh`。
+3. 文件缺失或路径位于根目录外时，按 `--source-dir` 的指定顺序查找。每个目录先尝试保留原相对子路径，再尝试文件名。绝对路径或以 `..` 向外访问的路径只尝试文件名。文件语法错误、权限错误和循环引用会直接报告。
+4. 成功时，依赖树显示实际加载的文件。嵌套引用从该文件所在目录继续解析。查找失败时保留 ERROR 并继续分析后续语句。
+
+默认每个入口脚本的目录是各自的访问边界。若配置和脚本在同级目录，请用 `--root` 指定可信的共同父目录。映射和搜索不会扩大访问范围，也不会改写脚本。只在需要按文件名回退时使用搜索目录，注意检查同名文件的匹配结果。
+
+## 保存和复用分组
+
+每个分组保存一套映射和搜索目录。可以按项目、工具链或环境命名，例如 `linux-sdk`、`构建环境`。名称以字母、数字或下划线开头，后面还允许点、连字符和内部空格。
+
+```sh
+shexpand group save sdk --source-map /company/server/config=./config --source-dir ./fallback
+shexpand group list
+shexpand group show sdk
+shexpand sources --root . --source-group sdk scripts/build.sh
+```
+
+保存同名组需要加 `--force`。要基于现有组追加或覆盖规则，可先用 `--source-group` 加载，再保存。下面从 `sdk` 派生 `dev`，更新 `dev` 后再删除它。`sdk` 保持不变。
+
+```sh
+shexpand group save dev --source-group sdk --source-dir ./local
+shexpand group save dev --source-group dev --source-map /company/server/config=./dev-config --force
+shexpand group delete dev
+```
+
+- 可重复使用 `--source-group`。映射仍按最长前缀匹配，同一前缀以后加载的组为准。命令行或 TUI 临时映射优先于同前缀的组内映射。
+- 搜索目录先查临时指定的目录，再按分组加载顺序和组内顺序查找，重复目录只保留首次出现的位置。
+- 保存时将本地目标和搜索目录转换为绝对路径。分组保存合并后的规则副本，不依赖原分组。切换工作目录后仍使用保存时的目标，调用时的根目录限制继续生效。
+- 只保存映射和目录，不保存环境变量、脚本、`--root` 或分析级别。每次启动都需显式选择分组。
+- 文件位于系统用户配置目录下的 `shexpand/source-groups/<名称>.json`。Linux 优先使用 `$XDG_CONFIG_HOME`，默认使用 `~/.config`。每个文件最多 1 MiB。
+
 ## 交互界面
 
-shexpand tui build.sh 需要交互终端。j/k 移动，h/l 或 Tab 切换面板，Enter 查看当前行的表达式或变量定义、引用与历史。+/- 改变分析级别，r 重新读文件，d 看差异，v 看变量，s 看依赖，u 看未解析项，/ 同时搜索变量和表达式，Esc 返回变量，q 退出。建议终端至少 100×28。
+`shexpand tui --root . scripts/build.sh` 需要交互终端，建议至少 100×28。按 `?` 可查看快捷键和已添加的路径规则。
+
+### 添加路径规则
+
+- 按 `s` 查看依赖，选中缺失项后按 `m` 输入 `FROM=TO`。在等号前按 Tab 可从依赖的目录和文件名中补全，当前选中项优先。输入 `=` 后可补全本地目录或文件。
+- 按 `i` 输入搜索目录，Tab 只补全本地目录。直接输入或粘贴带空格的路径，无需加引号。补全只查看允许访问的目录，每个目录最多读取 1024 项。
+- 连按 Tab 循环选择候选，右方向键确认当前候选后可继续补全下一层。Backspace 删除，Ctrl+u 清空，Esc 取消。
+- Enter 校验本地目标并重新分析，成功后显示依赖树。临时规则与启动参数一起在当前会话生效，刷新和调整级别都会保留。退出前按 `w` 可以持久化。
+
+### TUI 分组管理
+
+| 按键 | 功能 |
+| --- | --- |
+| `w` | 输入分组名，Tab 补全已有名称，Enter 保存并启用当前整套规则。同名时再次按 Enter 确认覆盖，Esc 取消 |
+| `p` | 打开分组列表，使用 j/k 或其他导航键选择。方括号中的数字表示当前加载顺序 |
+| 空格 | 查看选中分组的映射和搜索目录，按 `p` 返回列表 |
+| Enter | 切换到选中分组并重新分析 |
+| `a` | 在已启用分组之后叠加选中分组 |
+| `x` | 卸载全部分组，保留磁盘文件和未保存的临时规则 |
+
+切换分组时临时规则继续生效。保存成功后，刚才的临时规则已归入新组。要从空白配置开始另一组，可在保存后按 `p`、`x`。用 `r` 刷新时会重新读取已启用分组。
+
+### 面板与 Vim 导航
+
+| 按键 | 功能 |
+| --- | --- |
+| Tab、h / l | 切换面板 |
+| j / k、上下方向键 | 下移、上移，支持 `10j`、`5k` |
+| gg / G、Home / End | 首行、末行，`42G` 或 `42gg` 跳到第 42 行 |
+| Ctrl+d / Ctrl+u | 向下、向上滚动半屏 |
+| Ctrl+f / Ctrl+b、PgDn / PgUp | 向下、向上滚动一屏 |
+| H / M / L | 跳到可见区域的顶部、中部、底部 |
+| zt / zz / zb | 将当前行移到窗口顶部、中部、底部，受文件边界限制 |
+| Enter | 查看当前行的表达式，或变量定义、引用与历史 |
+| v、s、u、d、/ | 变量、依赖、未解析项、差异、搜索变量和表达式 |
+| + / -、r | 调整分析级别、重新读文件 |
+| Esc、q | 返回变量、退出 |
+
+各面板都支持上述移动键，原文与展开面板同步移动。搜索和路径输入期间字符按文本处理。

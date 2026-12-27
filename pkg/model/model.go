@@ -64,10 +64,12 @@ type File struct {
 }
 type Source struct {
 	Location
-	Path   string `json:"path"`
-	Depth  int    `json:"depth"`
-	Status Status `json:"status"`
-	Reason string `json:"reason,omitempty"`
+	// Operand retains the expanded input for interactive path completion.
+	Operand string `json:"-"`
+	Path    string `json:"path"`
+	Depth   int    `json:"depth"`
+	Status  Status `json:"status"`
+	Reason  string `json:"reason,omitempty"`
 }
 type Report struct {
 	Version     string              `json:"schema_version"`
