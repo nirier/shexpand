@@ -3,10 +3,11 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"shexpand/internal/parser"
-	"shexpand/pkg/model"
 	"strings"
 	"testing"
+
+	"shexpand/internal/parser"
+	"shexpand/pkg/model"
 )
 
 func invoke(t *testing.T, src string, args ...string) string {
@@ -43,5 +44,20 @@ func TestBash(t *testing.T) {
 	out := invoke(t, src, "--format", "bash")
 	if _, e := parser.Parse(t.Context(), "out", strings.NewReader(out)); e != nil || !strings.Contains(out, "$(id)") {
 		t.Fatal(e, out)
+	}
+}
+
+func TestNoHostLeak(t *testing.T) {
+	t.Setenv("UNUSED_PRIVATE", "private-not-referenced")
+	c := New()
+	var out bytes.Buffer
+	c.SetIn(strings.NewReader("echo ok"))
+	c.SetOut(&out)
+	c.SetArgs([]string{"--format", "json", "-"})
+	if err := c.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "private-not-referenced") {
+		t.Fatal("environment leak")
 	}
 }

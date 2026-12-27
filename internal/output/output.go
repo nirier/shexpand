@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"shexpand/internal/parser"
-	"shexpand/pkg/model"
 	"slices"
 	"strings"
+
+	"shexpand/internal/parser"
+	"shexpand/pkg/model"
 )
 
 type Options struct {

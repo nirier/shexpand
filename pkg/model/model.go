@@ -56,6 +56,7 @@ type Variable struct {
 	Confidence         string            `json:"confidence"`
 }
 type File struct {
+	Depth    int    `json:"depth"`
 	Path     string `json:"path"`
 	Original string `json:"original"`
 	Expanded string `json:"expanded"`

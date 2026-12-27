@@ -3,10 +3,11 @@ package analyzer
 import (
 	"os"
 	"path/filepath"
-	"shexpand/internal/parser"
-	"shexpand/pkg/model"
 	"strings"
 	"testing"
+
+	"shexpand/internal/parser"
+	"shexpand/pkg/model"
 )
 
 func fixture(t *testing.T, dir, name, text string) string {

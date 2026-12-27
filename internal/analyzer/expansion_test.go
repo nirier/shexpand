@@ -3,9 +3,10 @@ package analyzer
 import (
 	"os"
 	"path/filepath"
-	"shexpand/pkg/model"
 	"strings"
 	"testing"
+
+	"shexpand/pkg/model"
 )
 
 func TestOperators(t *testing.T) {

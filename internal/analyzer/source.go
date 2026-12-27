@@ -2,12 +2,14 @@ package analyzer
 
 import (
 	"fmt"
-	"mvdan.cc/sh/v3/syntax"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+
 	"shexpand/internal/parser"
 	"shexpand/pkg/model"
-	"strings"
 )
 
 const maxDepth = 24
@@ -19,6 +21,7 @@ type loader struct {
 	cache       map[string]*parser.File
 	bytes       int
 	conditional int
+	sourceDepth int
 }
 
 func (a *engine) entry(f *parser.File) error {
@@ -57,7 +60,7 @@ func (a *engine) entry(f *parser.File) error {
 	return a.err
 }
 func (a *engine) source(c *syntax.CallExpr, args []model.Result) {
-	edge := model.Source{Location: a.loc(c), Depth: len(a.active), Status: model.Resolved}
+	edge := model.Source{Location: a.loc(c), Depth: a.sourceDepth + 1, Status: model.Resolved}
 	if len(args) > 1 {
 		edge.Path = args[1].Value
 	}
@@ -75,11 +78,14 @@ func (a *engine) source(c *syntax.CallExpr, args []model.Result) {
 		fail(model.Unknown, "dynamic source path")
 		return
 	}
-	if edge.Depth >= maxDepth || len(a.report.Sources) >= 256 {
+	if edge.Depth > maxDepth || len(a.report.Sources) >= 256 {
 		fail(model.Error, "source depth or count limit")
 		return
 	}
 	dir, err := filepath.Abs(filepath.Dir(a.file.Name))
+	if a.file.Name == "-" {
+		dir = a.base
+	}
 	if err != nil {
 		fail(model.Error, err.Error())
 		return
@@ -100,16 +106,7 @@ func (a *engine) source(c *syntax.CallExpr, args []model.Result) {
 	}
 	f := a.cache[key]
 	if f == nil {
-		info, err := a.root.Stat(key)
-		if err != nil {
-			fail(model.Error, err.Error())
-			return
-		}
-		if !info.Mode().IsRegular() {
-			fail(model.Error, "source must be a regular file")
-			return
-		}
-		fd, err := a.root.Open(key)
+		fd, err := parser.OpenRegular(a.root, key)
 		if err != nil {
 			fail(model.Error, err.Error())
 			return
@@ -133,6 +130,8 @@ func (a *engine) source(c *syntax.CallExpr, args []model.Result) {
 	}
 	a.report.Sources = append(a.report.Sources, edge)
 	a.active[key] = true
+	a.sourceDepth++
 	a.visit(f, false)
+	a.sourceDepth--
 	delete(a.active, key)
 }

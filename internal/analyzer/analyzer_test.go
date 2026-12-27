@@ -3,11 +3,12 @@ package analyzer
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"testing"
+
 	"shexpand/internal/environment"
 	"shexpand/internal/parser"
 	"shexpand/pkg/model"
-	"strings"
-	"testing"
 )
 
 func check(t *testing.T, src string, opts Options) *model.Report {

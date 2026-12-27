@@ -1,0 +1,59 @@
+# shexpand
+
+用 Go 静态分析 Bash，追踪变量来源、展开结果和 source 依赖。只解析脚本，不启动脚本里的命令。遇到运行时取值，保留表达式并报告原因。
+
+## 快速上手
+
+需要 Go 1.26 或更新版本。从仓库根目录构建，保留 go.mod 中的本地安全补丁。
+
+```sh
+CGO_ENABLED=0 go build -trimpath -o bin/shexpand ./cmd/shexpand
+bin/shexpand --no-host-env testdata/source/build.sh
+bin/shexpand vars --history --dependencies testdata/source/build.sh
+bin/shexpand sources testdata/source/build.sh
+bin/shexpand expand --level 5 --env PLATFORM=linux --format diff testdata/controlflow/build.sh
+bin/shexpand analyze --no-host-env --format json --root testdata/source - < testdata/source/build.sh
+bin/shexpand tui testdata/source/build.sh
+```
+
+在随附的构建样例中，两个配置文件给出目录和 GCC 版本。分析器得到以下预览片段。
+
+```bash
+TARGET="gcc14"
+OUTPUT="/data/simu/gcc14"
+VERSION=$(git describe --tags)
+ARTIFACT="/data/simu/gcc14/${VERSION}"
+```
+
+`VERSION` 需要执行命令才能获得，状态为 `UNRESOLVED`。`ARTIFACT` 的目录已知，状态为 `PARTIALLY_RESOLVED`。**预览仍然可能包含危险代码，禁止将输出传给 Shell 执行。** 对不可信输入建议使用 `--no-host-env` 和尽可能小的 `--root`，敏感信息可能通过引用进入报告。
+
+## 展开级别
+
+| --level | 增加的分析能力 |
+| --- | --- |
+| 0 | Bash AST 与原文，忽略展开开关 |
+| 1 | 宿主环境和用户输入 |
+| 2 | 普通赋值、属性、引用与历史 |
+| 3 | 参数操作、算术、数组、花括号、波浪号、字段分割 |
+| 4（默认） | 受根目录约束的递归 source |
+| 5 | 选择或合并分支、有限循环、函数作用域 |
+
+Glob 始终需要显式的 `--expand-glob --root DIR`。`--help` 列出全部粒度选项。默认终端输出把预览和诊断分别写入标准输出和标准错误。解析失败或超过硬限制时命令返回非零。可恢复的分析问题保留在报告中。
+
+## 开发与验证
+
+```sh
+go test ./...
+go vet ./...
+go test -race ./...
+go test ./internal/analyzer -run '^$' -fuzz=FuzzAnalysis -fuzztime=30s
+go test ./internal/analyzer -run '^$' -bench=BenchmarkAnalyze -benchmem
+```
+
+样本全部作为数据读取。请勿直接运行 `testdata` 下的文件。
+
+- [命令行与 TUI](docs/cli.md)
+- [展开规则](docs/expansion.md) 与 [架构](docs/architecture.md)
+- [JSON Schema 1.0](docs/report.schema.json)
+- [安全模型](docs/security.md) 与 [兼容性限制](docs/limitations.md)
+- [阶段记录](docs/phases.md)

@@ -2,13 +2,15 @@ package analyzer
 
 import (
 	"maps"
-	"mvdan.cc/sh/v3/expand"
-	"mvdan.cc/sh/v3/syntax"
-	"shexpand/internal/environment"
-	"shexpand/pkg/model"
 	"slices"
 	"strconv"
 	"strings"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+
+	"shexpand/internal/environment"
+	"shexpand/pkg/model"
 )
 
 func cloneEnv(e environment.Env) environment.Env { return maps.Clone(e) }
@@ -28,6 +30,10 @@ func (a *engine) array(x *syntax.Assign, v model.Variable, flags string, persist
 		v.Elements = map[string]string{}
 	}
 	r := model.Result{Location: a.loc(x), Original: a.file.Raw(x), Status: model.Resolved}
+	if v.Status != "" && v.Status != model.Resolved && (x.Array == nil || x.Append) {
+		r.Status = model.Unknown
+		r.Reason = "previous array state unresolved"
+	}
 	next := 0
 	if x.Array != nil && x.Append {
 		for k := range v.Elements {
@@ -105,6 +111,9 @@ func (a *engine) array(x *syntax.Assign, v model.Variable, flags string, persist
 	r.Value = strings.Join(r.Fields, " ")
 	v.Result = r
 	v.IsSet = v.IsSet || !x.Naked
+	if r.Status != model.Resolved {
+		a.record(r)
+	}
 	if persist && a.On("expand-variables") {
 		a.save(v)
 	}

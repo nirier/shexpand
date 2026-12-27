@@ -1,0 +1,4 @@
+export BUILD_TYPE=${BUILD_TYPE:-Release}
+OUTPUT=~/out
+OUTPUT+=/$BUILD_TYPE
+readonly OUTPUT

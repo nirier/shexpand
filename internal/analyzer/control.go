@@ -3,14 +3,17 @@ package analyzer
 import (
 	"fmt"
 	"maps"
-	"mvdan.cc/sh/v3/expand"
-	"mvdan.cc/sh/v3/shell"
-	"mvdan.cc/sh/v3/syntax"
-	"shexpand/internal/environment"
-	"shexpand/pkg/model"
 	"slices"
 	"strconv"
 	"strings"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/shell"
+	"mvdan.cc/sh/v3/syntax"
+
+	"shexpand/internal/environment"
+	"shexpand/internal/parser"
+	"shexpand/pkg/model"
 )
 
 type truth int
@@ -29,8 +32,8 @@ func decide(ok bool) truth {
 }
 
 type function struct {
-	fileName string
-	body     *syntax.Stmt
+	file *parser.File
+	body *syntax.Stmt
 }
 type flow struct {
 	funcs                  map[string]function
@@ -57,7 +60,7 @@ func (a *engine) stmt(s *syntax.Stmt) truth {
 		return maybe
 	}
 	for _, redirect := range s.Redirs {
-		if redirect.Hdoc != nil {
+		if redirect.Hdoc != nil && len(redirect.Hdoc.Parts) > 0 {
 			// Keep the delimiter and body untouched in emitted Bash.
 			old := a.changes
 			a.changes = map[int]edit{}
@@ -96,7 +99,7 @@ func (a *engine) control(s *syntax.Stmt) truth {
 		a.isolate(func() { a.stmts(c.Stmts) })
 	case *syntax.FuncDecl:
 		if enabled && c.Name != nil {
-			a.funcs[c.Name.Value] = function{a.file.Name, c.Body}
+			a.funcs[c.Name.Value] = function{a.file, c.Body}
 		} else {
 			a.warn(c, model.Skipped, "function body deferred")
 		}
@@ -162,7 +165,7 @@ func (a *engine) skipFlow(n syntax.Node) {
 			}
 		case *syntax.CallExpr:
 			if len(x.Args) > 1 && (x.Args[0].Lit() == "source" || x.Args[0].Lit() == ".") {
-				a.report.Sources = append(a.report.Sources, model.Source{Location: a.loc(x), Path: a.file.Raw(x.Args[1]), Depth: len(a.active), Status: model.Skipped, Reason: "control flow disabled"})
+				a.report.Sources = append(a.report.Sources, model.Source{Location: a.loc(x), Path: a.file.Raw(x.Args[1]), Depth: a.sourceDepth + 1, Status: model.Skipped, Reason: "control flow disabled"})
 			}
 		}
 		return true
@@ -223,11 +226,13 @@ func (a *engine) fork(n syntax.Node, paths []func()) {
 			}
 		}
 		if !same {
-			merged.Result = model.Result{Location: a.loc(n), Original: a.file.Raw(n), Status: model.Unknown, Reason: "dynamic condition", Possible: unique(choices)}
+			merged.Result = model.Result{Location: a.loc(n), Original: key, Status: model.Unknown, Reason: "dynamic condition", Possible: unique(choices)}
+			if merged.Type == "" {
+				merged.Type = "unknown"
+			}
 			merged.IsSet = false
 			merged.Elements = nil
 			merged.Origin = model.Script
-			a.record(merged.Result)
 		}
 		merged.Dependencies = unique(deps)
 		a.env[key] = merged
@@ -310,7 +315,7 @@ func (a *engine) caseClause(c *syntax.CaseClause) {
 }
 func (a *engine) forClause(c *syntax.ForClause) {
 	loop, ok := c.Loop.(*syntax.WordIter)
-	if !ok || c.Select {
+	if !ok || c.Select || !a.On("expand-variables") {
 		a.skipFlow(c)
 		return
 	}
@@ -467,6 +472,14 @@ func compare(l, op, r string) truth {
 }
 func (a *engine) call(c *syntax.CallExpr, args []model.Result) truth {
 	if len(args) == 0 {
+		if len(c.Assigns) > 0 {
+			for _, x := range c.Assigns {
+				if v := a.env[x.Name.Value]; v.Status != model.Resolved || v.Location != a.loc(x) {
+					return maybe
+				}
+			}
+			return yes
+		}
 		return maybe
 	}
 	name := c.Args[0].Lit()
@@ -476,17 +489,52 @@ func (a *engine) call(c *syntax.CallExpr, args []model.Result) truth {
 	case "eval", "trap":
 		a.warn(c, model.Unresolved, "dynamic code disabled")
 	case "":
-		a.warn(c, model.Unknown, "dynamic command name")
+		if args[0].Status != model.Resolved || len(args[0].Fields) != 1 {
+			a.warn(c, model.Unknown, "dynamic command name")
+		} else {
+			a.warn(c, model.Skipped, "computed command not dispatched")
+		}
+	case "unset", "read":
+		if a.On("expand-variables") {
+			for _, arg := range c.Args[1:] {
+				k := arg.Lit()
+				if !syntax.ValidName(k) {
+					a.warn(arg, model.Unknown, "dynamic binding")
+					continue
+				}
+				v := a.env[k]
+				v.Name = k
+				v.Type = "string"
+				v.IsSet = false
+				v.Elements = nil
+				v.IsArray = false
+				v.IsAssociativeArray = false
+				v.Result = model.Result{Location: a.loc(arg), Original: a.file.Raw(c), Status: model.Resolved}
+				if name == "read" {
+					v.Status = model.Unknown
+					v.Reason = "runtime input"
+					a.record(v.Result)
+				}
+				a.save(v)
+			}
+		}
 	}
 	if !a.On("analyze-control-flow") {
 		return maybe
 	}
 	if f, ok := a.funcs[name]; ok {
-		if f.fileName != a.file.Name {
-			a.warn(c, model.Unknown, "cross-file function")
-			return maybe
-		}
+		old, changes := a.file, a.changes
+		a.file, a.changes = f.file, map[int]edit{}
 		a.functionBody(f, args)
+		if old == f.file {
+			for i, e := range a.changes {
+				if prev, ok := changes[i]; ok && prev.text != e.text {
+					e.text = old.Text[i:e.end]
+				}
+				changes[i] = e
+			}
+		}
+		a.file, a.changes = old, changes
 		return maybe
 	}
 	switch name {
@@ -521,6 +569,11 @@ func (a *engine) call(c *syntax.CallExpr, args []model.Result) truth {
 func (a *engine) functionBody(f function, args []model.Result) {
 	old := a.env
 	a.env = cloneEnv(old)
+	for k := range a.env {
+		if _, err := strconv.Atoi(k); err == nil {
+			delete(a.env, k)
+		}
+	}
 	for i, arg := range args[1:] {
 		name := strconv.Itoa(i + 1)
 		a.env[name] = model.Variable{Name: name, Origin: model.Builtin, IsLocal: true, IsSet: true, Type: "string", Result: arg}

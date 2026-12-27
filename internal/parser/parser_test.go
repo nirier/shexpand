@@ -2,8 +2,11 @@ package parser
 
 import (
 	"context"
+	"errors"
+	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParse(t *testing.T) {
@@ -25,5 +28,23 @@ func TestParse(t *testing.T) {
 		if _, e = Parse(t.Context(), "-", strings.NewReader(bad)); e == nil {
 			t.Fatal("ignored limit")
 		}
+	}
+}
+
+func TestStdinTimeout(t *testing.T) {
+	r, w := io.Pipe()
+	defer r.Close()
+	defer w.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := Load(ctx, "-", r); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("blocked on stdin")
 	}
 }

@@ -1,9 +1,10 @@
 package analyzer
 
 import (
-	"shexpand/pkg/model"
 	"slices"
 	"testing"
+
+	"shexpand/pkg/model"
 )
 
 func TestFlow(t *testing.T) {

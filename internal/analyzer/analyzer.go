@@ -5,12 +5,14 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
+
 	"mvdan.cc/sh/v3/syntax"
+
 	"shexpand/internal/environment"
 	"shexpand/internal/parser"
 	"shexpand/pkg/model"
-	"slices"
-	"strings"
 )
 
 type Options struct {
@@ -20,9 +22,24 @@ type Options struct {
 	Flags  map[string]bool
 }
 
-var Levels = map[string]int{"expand-env": 1, "expand-variables": 2, "expand-parameters": 3, "expand-arithmetic": 3, "expand-braces": 3, "expand-tilde": 3, "expand-arrays": 3, "resolve-source": 4, "analyze-control-flow": 5, "expand-glob": 6}
+// Levels defines the first level enabling each option. Glob is opt-in only.
+var Levels = map[string]int{
+	"expand-env":           1,
+	"expand-variables":     2,
+	"expand-parameters":    3,
+	"expand-arithmetic":    3,
+	"expand-braces":        3,
+	"expand-tilde":         3,
+	"expand-arrays":        3,
+	"resolve-source":       4,
+	"analyze-control-flow": 5,
+	"expand-glob":          6,
+}
 
 func (o Options) On(flag string) bool {
+	if o.Level == 0 {
+		return false
+	}
 	if v, ok := o.Flags[flag]; ok {
 		return v
 	}
@@ -37,13 +54,16 @@ type engine struct {
 	flow
 	loader
 	Options
-	ctx     context.Context
-	env     environment.Env
-	report  *model.Report
-	file    *parser.File
-	refs    map[string][]model.Location
-	changes map[int]edit
-	err     error
+	ctx         context.Context
+	env         environment.Env
+	report      *model.Report
+	file        *parser.File
+	refs        map[string][]model.Location
+	changes     map[int]edit
+	err         error
+	work        int
+	globEntries int
+	globErr     error
 }
 
 func Analyze(ctx context.Context, opts Options, files ...*parser.File) (*model.Report, error) {
@@ -53,7 +73,12 @@ func Analyze(ctx context.Context, opts Options, files ...*parser.File) (*model.R
 	if opts.Level < 0 || opts.Level > 5 {
 		return nil, fmt.Errorf("level must be 0..5")
 	}
-	r := &model.Report{Version: "1.0", Confidence: "high", Graph: map[string][]string{}, Variables: map[string]model.Variable{}, Sources: []model.Source{}, Results: []model.Result{}, Unresolved: []model.Result{}, Diagnostics: []model.Result{}, Assignments: []model.Assignment{}}
+	r := &model.Report{
+		Version: "1.0", Confidence: "high",
+		Graph: map[string][]string{}, Variables: map[string]model.Variable{},
+		Sources: []model.Source{}, Results: []model.Result{}, Unresolved: []model.Result{},
+		Diagnostics: []model.Result{}, Assignments: []model.Assignment{},
+	}
 	a := &engine{flow: flow{funcs: map[string]function{}}, Options: opts, ctx: ctx, report: r, env: environment.Env{}, refs: map[string][]model.Location{}}
 	if opts.On("expand-env") {
 		env, err := opts.Inputs.Load(ctx)
@@ -93,9 +118,9 @@ func Analyze(ctx context.Context, opts Options, files ...*parser.File) (*model.R
 func (a *engine) visit(f *parser.File, entry bool) {
 	old, changes := a.file, a.changes
 	a.file, a.changes = f, map[int]edit{}
-	out := &model.File{Path: f.Name, Original: f.Text, Expanded: f.Text, Entry: entry}
+	out := &model.File{Depth: a.sourceDepth, Path: f.Name, Original: f.Text, Expanded: f.Text, Entry: entry}
 	a.report.Files = append(a.report.Files, out)
-	if a.Level > 0 || len(a.Flags) > 0 {
+	if a.Level > 0 {
 		a.stmts(f.AST.Stmts)
 		out.Expanded = a.render(0, len(f.Text))
 	}
@@ -118,6 +143,14 @@ func (a *engine) loc(n syntax.Node) model.Location {
 	return model.Location{File: a.file.Name, Line: n.Pos().Line(), Column: n.Pos().Col()}
 }
 func (a *engine) record(r model.Result) {
+	if a.err != nil {
+		return
+	}
+	a.work += len(r.Value) + len(r.Original) + len(r.Inner) + len(r.Dependencies)*16 + 128
+	if a.work > 16<<20 || len(a.report.Results) >= 100000 {
+		a.err = fmt.Errorf("analysis result budget exceeded")
+		return
+	}
 	a.report.Results = append(a.report.Results, r)
 	if r.Status != model.Resolved {
 		a.report.Unresolved = append(a.report.Unresolved, r)
@@ -148,8 +181,24 @@ func (a *engine) statement(s *syntax.Stmt) truth {
 			a.assign(x, "", "", len(c.Args) == 0)
 		}
 		var args []model.Result
-		for _, w := range c.Args {
-			args = append(args, a.word(w, true))
+		for i, w := range c.Args {
+			if a.err != nil {
+				return maybe
+			}
+			arg := a.word(w, true)
+			// Replacing a command name can introduce a reserved word or an assignment.
+			if i == 0 && w.Lit() == "" {
+				if arg.Status == model.Resolved && len(arg.Fields) == 1 && arg.Value != "" && !strings.ContainsAny(arg.Value, "'\n") {
+					// A quoted name stays a command even when it spells "if" or "A=B".
+					i := int(w.Pos().Offset())
+					if prev, ok := a.changes[i]; ok && prev.text != a.file.Raw(w) {
+						a.changes[i] = edit{int(w.End().Offset()), "'" + arg.Value + "'"}
+					}
+				} else {
+					a.replace(w, a.file.Raw(w))
+				}
+			}
+			args = append(args, arg)
 		}
 		return a.call(c, args)
 	case *syntax.DeclClause:
@@ -171,8 +220,18 @@ func (a *engine) statement(s *syntax.Stmt) truth {
 	return maybe
 }
 func (a *engine) save(v model.Variable) {
+	if a.err != nil {
+		return
+	}
 	if old := a.env[v.Name]; old.IsReadonly {
-		a.warn(a.file.AST, model.Error, "readonly variable "+v.Name)
+		r := model.Result{Location: v.Location, Original: v.Original, Status: model.Error, Reason: "readonly variable " + v.Name}
+		a.report.Diagnostics = append(a.report.Diagnostics, r)
+		a.record(r)
+		return
+	}
+	a.work += len(v.Value) + len(v.Original) + len(v.Elements)*32 + 128
+	if len(v.Value) > 1<<20 || a.work > 16<<20 {
+		a.err = fmt.Errorf("assignment budget exceeded")
 		return
 	}
 	v.Origin = model.Script
@@ -202,6 +261,11 @@ func (a *engine) assign(x *syntax.Assign, kind, flags string, persist bool) {
 		return
 	}
 
+	if kind == "declare" && strings.ContainsAny(flags, "inlu") {
+		r.Status = model.Unknown
+		r.Reason = "unsupported declaration attributes"
+		a.warn(x, r.Status, r.Reason)
+	}
 	if x.Naked {
 		r = v.Result
 		if r.Status == "" {
@@ -217,6 +281,9 @@ func (a *engine) assign(x *syntax.Assign, kind, flags string, persist bool) {
 			}
 		}
 		v.IsSet = true
+	}
+	if curr := a.env[name]; len(curr.History) > len(v.History) {
+		v.History = curr.History
 	}
 	r.Location = a.loc(x)
 	v.Result = r

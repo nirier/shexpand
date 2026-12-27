@@ -3,15 +3,17 @@ package cli
 import (
 	"context"
 	"fmt"
-	"github.com/spf13/cobra"
 	"maps"
+	"slices"
+	"time"
+
+	"github.com/spf13/cobra"
+
 	"shexpand/internal/analyzer"
 	"shexpand/internal/output"
 	"shexpand/internal/parser"
 	"shexpand/internal/tui"
 	"shexpand/pkg/model"
-	"slices"
-	"time"
 )
 
 type config struct {
@@ -23,6 +25,15 @@ type config struct {
 func (cfg config) run(c *cobra.Command, args []string) error {
 	if !slices.Contains([]string{"terminal", "plain", "json", "diff", "bash"}, cfg.print.Format) {
 		return fmt.Errorf("unknown format %q", cfg.print.Format)
+	}
+	if cfg.opts.Level < 0 || cfg.opts.Level > 5 {
+		return fmt.Errorf("level must be 0..5")
+	}
+	if len(args) > 128 {
+		return fmt.Errorf("too many entry files")
+	}
+	if c.Name() == "tui" && slices.Contains(args, "-") {
+		return fmt.Errorf("tui needs a file path to refresh")
 	}
 	if cfg.timeout <= 0 {
 		return fmt.Errorf("timeout must be positive")
@@ -39,10 +50,15 @@ func (cfg config) run(c *cobra.Command, args []string) error {
 		opts := cfg.opts
 		opts.Level = level
 		var files []*parser.File
+		size := 0
 		for _, path := range args {
 			f, err := parser.LoadRoot(ctx, path, opts.Root, c.InOrStdin())
 			if err != nil {
 				return nil, err
+			}
+			size += len(f.Text)
+			if size > 8<<20 {
+				return nil, fmt.Errorf("entry file budget exceeded")
 			}
 			files = append(files, f)
 		}
@@ -55,7 +71,7 @@ func (cfg config) run(c *cobra.Command, args []string) error {
 	if c.Name() == "tui" {
 		return tui.Run(c.Context(), r, cfg.opts.Level, analyze)
 	}
-	return output.Write(c.Context(), c.OutOrStdout(), c.ErrOrStderr(), r, c.Name(), cfg.print)
+	return output.Write(c.Context(), output.Terminal(c.OutOrStdout()), output.Terminal(c.ErrOrStderr()), r, c.Name(), cfg.print)
 }
 func New() *cobra.Command {
 	var cfg config

@@ -1,12 +1,14 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
-	"github.com/charmbracelet/x/ansi"
-	"shexpand/pkg/model"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"shexpand/pkg/model"
 )
 
 func TestBrowser(t *testing.T) {

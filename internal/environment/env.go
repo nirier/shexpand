@@ -4,11 +4,13 @@ package environment
 import (
 	"context"
 	"fmt"
-	"mvdan.cc/sh/v3/syntax"
 	"os"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+
 	"shexpand/internal/parser"
 	"shexpand/pkg/model"
-	"strings"
 )
 
 type Inputs struct {
@@ -36,14 +38,7 @@ func (in Inputs) Load(ctx context.Context) (Env, error) {
 		}
 	}
 	for _, path := range in.Files {
-		info, err := os.Stat(path)
-		if err != nil {
-			return nil, err
-		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s: expected regular file", path)
-		}
-		f, err := os.Open(path)
+		f, err := parser.OpenRegular(nil, path)
 		if err != nil {
 			return nil, err
 		}

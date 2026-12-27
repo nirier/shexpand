@@ -2,18 +2,22 @@ package analyzer
 
 import (
 	"fmt"
+	"io/fs"
 	"maps"
-	"mvdan.cc/sh/v3/expand"
-	"mvdan.cc/sh/v3/syntax"
-	"shexpand/pkg/model"
 	"slices"
 	"strconv"
 	"strings"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+
+	"shexpand/pkg/model"
 )
 
 // A transaction never exposes a live array or commits a speculative write.
 type transaction struct {
 	prefixes           []string
+	positions          map[string][]model.Location
 	a                  *engine
 	loc                model.Location
 	deps               []string
@@ -22,15 +26,20 @@ type transaction struct {
 	allow              map[string]bool
 	fields             bool
 	firstIFS, firstPWD bool
+	globSkipped        bool
 }
 
 func (a *engine) transaction(n syntax.Node) *transaction {
-	return &transaction{a: a, loc: a.loc(n), allow: map[string]bool{}, pending: map[string]expand.Variable{}}
+	return &transaction{a: a, positions: map[string][]model.Location{}, loc: a.loc(n), allow: map[string]bool{}, pending: map[string]expand.Variable{}}
 }
 func (t *transaction) config() *expand.Config {
 	cfg := &expand.Config{Env: t, NoUnset: true}
 	if t.a.On("expand-glob") {
 		cfg.ReadDir2 = t.a.readDir
+	} else if t.fields {
+		// Let the upstream field splitter distinguish quoted wildcards. This
+		// callback only records that pathname expansion would be needed.
+		cfg.ReadDir2 = func(string) ([]fs.DirEntry, error) { t.globSkipped = true; return nil, nil }
 	}
 	return cfg
 }
@@ -55,7 +64,7 @@ func (t *transaction) Get(name string) expand.Variable {
 		// A set placeholder prevents the upstream fallback to os/user.Lookup.
 		return expand.Variable{Set: true, Kind: expand.String}
 	}
-	if slices.Contains(t.prefixes, name) {
+	if slices.Contains(t.prefixes, name) && !t.a.env[name].IsSet {
 		return expand.Variable{Set: true, Kind: expand.String}
 	}
 	if !implicit && !slices.Contains(t.deps, name) {
@@ -65,7 +74,7 @@ func (t *transaction) Get(name string) expand.Variable {
 		return v
 	}
 	v, ok := t.a.env[name]
-	if ok && v.Status != model.Resolved || !v.IsSet && !implicit && !t.allow[name] {
+	if !implicit && (ok && v.Status != model.Resolved || !v.IsSet && !t.allow[name]) {
 		t.missing = name
 	}
 	return native(v)
@@ -112,9 +121,20 @@ func (t *transaction) finish(r *model.Result, err error) {
 	r.Dependencies = unique(t.deps)
 	for _, name := range r.Dependencies {
 		refs := t.a.refs[name]
-		if len(refs) == 0 || refs[len(refs)-1] != t.loc {
-			t.a.refs[name] = append(refs, t.loc)
+		positions := t.positions[name]
+		if len(positions) == 0 {
+			positions = []model.Location{t.loc}
 		}
+		for _, pos := range positions {
+			if len(refs) == 0 || refs[len(refs)-1] != pos {
+				refs = append(refs, pos)
+			}
+		}
+		t.a.refs[name] = refs
+	}
+	if t.a.globErr != nil {
+		err = t.a.globErr
+		t.a.globErr = nil
 	}
 	if t.missing != "" {
 		r.Status = model.Unknown

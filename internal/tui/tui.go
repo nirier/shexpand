@@ -2,20 +2,22 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
-	lip "charm.land/lipgloss/v2"
 	"context"
 	"fmt"
-	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/term"
 	"maps"
 	"os"
 	"path/filepath"
-	"shexpand/internal/output"
-	"shexpand/pkg/model"
 	"slices"
 	"strings"
 	"unicode"
+
+	tea "charm.land/bubbletea/v2"
+	lip "charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
+
+	"shexpand/internal/output"
+	"shexpand/pkg/model"
 )
 
 type refresh func(context.Context, int) (*model.Report, error)
@@ -39,7 +41,7 @@ func Run(ctx context.Context, r *model.Report, level int, load refresh) error {
 		return fmt.Errorf("tui requires an interactive terminal")
 	}
 	m := browser{ctx: ctx, r: r, level: level, mode: "Variables", load: load}
-	_, err := tea.NewProgram(m, tea.WithContext(ctx)).Run()
+	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithEnvironment([]string{"TERM=xterm-256color"})).Run()
 	return err
 }
 func (b browser) Init() tea.Cmd { return nil }
@@ -162,7 +164,7 @@ func (b browser) rows(panel int) []string {
 		for _, file := range b.r.Files {
 			prefix := ""
 			if !file.Entry {
-				prefix = "  ↳ "
+				prefix = strings.Repeat("  ", file.Depth) + "↳ "
 			}
 			rows = append(rows, prefix+filepath.Base(file.Path))
 		}
@@ -246,7 +248,7 @@ func (b browser) View() tea.View {
 	middle := (w - left) / 2
 	top := (h - 2) * 2 / 3
 	main := lip.JoinHorizontal(lip.Top, b.panel(0, left, top), b.panel(1, middle, top), b.panel(2, w-left-middle, top))
-	help := " j/k move · Tab focus · Enter inspect · +/- level · / search · v vars · s sources · u unresolved · d diff · r reload · q quit"
+	help := " q quit · Tab focus · j/k move · Enter inspect · +/- level · / find · d diff · v vars · s tree · u issues · r reload"
 	view := tea.NewView(strings.Join([]string{accent.Render(ansi.Truncate(header, w, "…")), main, b.panel(3, w, h-2-top), ansi.Truncate(help, w, "…")}, "\n"))
 	view.AltScreen = true
 	return view

@@ -52,16 +52,22 @@ func Read(ctx context.Context, name string, r io.Reader) (string, error) {
 
 func Load(ctx context.Context, name string, stdin io.Reader) (*File, error) {
 	if name == "-" {
-		return Parse(ctx, name, stdin)
+		// A pipe may block without producing any bytes. Leave ownership of
+		// stdin with the caller and let the CLI return on cancellation.
+		type parsed struct {
+			file *File
+			err  error
+		}
+		done := make(chan parsed, 1)
+		go func() { f, err := Parse(ctx, name, stdin); done <- parsed{f, err} }()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case p := <-done:
+			return p.file, p.err
+		}
 	}
-	info, err := os.Stat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: expected regular file", name)
-	}
-	f, err := os.Open(name)
+	f, err := OpenRegular(nil, name)
 	if err != nil {
 		return nil, err
 	}
@@ -128,17 +134,36 @@ func LoadRoot(ctx context.Context, name, dir string, stdin io.Reader) (*File, er
 		return nil, err
 	}
 	defer root.Close()
-	info, err := root.Stat(rel)
+	f, err := OpenRegular(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return Parse(ctx, name, f)
+}
+
+// OpenRegular checks the file type both before and after opening. On Unix,
+// O_NONBLOCK avoids a hang if a FIFO races the initial type check.
+func OpenRegular(root *os.Root, name string) (*os.File, error) {
+	stat, open := os.Stat, os.OpenFile
+	if root != nil {
+		stat, open = root.Stat, root.OpenFile
+	}
+	info, err := stat(name)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: expected regular file", name)
 	}
-	f, err := root.Open(rel)
+	fd, err := open(name, os.O_RDONLY|nonblock, 0)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	return Parse(ctx, name, f)
+	info, err = fd.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		fd.Close()
+		return nil, fmt.Errorf("%s: expected open regular file", name)
+	}
+	return fd, nil
 }
