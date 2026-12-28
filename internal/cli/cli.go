@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"time"
 
@@ -44,12 +45,15 @@ func (cfg config) run(c *cobra.Command, args []string) error {
 			cfg.opts.Flags[name], _ = c.Flags().GetBool(name)
 		}
 	}
-	analyze := func(ctx context.Context, opts analyzer.Options) (*model.Report, error) {
+	if c.Name() == "scan" {
+		return cfg.scan(c, args[0])
+	}
+	analyze := func(ctx context.Context, opts analyzer.Options, paths []string) (*model.Report, error) {
 		ctx, cancel := context.WithTimeout(ctx, cfg.timeout)
 		defer cancel()
 		var files []*parser.File
 		size := 0
-		for _, path := range args {
+		for _, path := range paths {
 			f, err := parser.LoadRoot(ctx, path, opts.Root, c.InOrStdin())
 			if err != nil {
 				return nil, err
@@ -62,12 +66,29 @@ func (cfg config) run(c *cobra.Command, args []string) error {
 		}
 		return analyzer.Analyze(ctx, opts, files...)
 	}
-	r, err := analyze(c.Context(), cfg.opts)
+	if c.Name() == "tui" && len(args) == 1 {
+		dir := args[0]
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			if cfg.opts.Root == "" {
+				if cfg.opts.Flags["expand-glob"] {
+					return fmt.Errorf("--expand-glob requires --root")
+				}
+				cfg.opts.Root = dir
+			}
+			return tui.RunDirectory(c.Context(), cfg.opts, dir, cfg.timeout, func(ctx context.Context, opts analyzer.Options, path string) (*model.Report, error) {
+				return analyze(ctx, opts, []string{path})
+			})
+		}
+	}
+	load := func(ctx context.Context, opts analyzer.Options) (*model.Report, error) {
+		return analyze(ctx, opts, args)
+	}
+	r, err := load(c.Context(), cfg.opts)
 	if err != nil {
 		return err
 	}
 	if c.Name() == "tui" {
-		return tui.Run(c.Context(), r, cfg.opts, analyze)
+		return tui.Run(c.Context(), r, cfg.opts, load)
 	}
 	return output.Write(c.Context(), output.Terminal(c.OutOrStdout()), output.Terminal(c.ErrOrStderr()), r, c.Name(), cfg.print)
 }
@@ -75,7 +96,7 @@ func New() *cobra.Command {
 	var cfg config
 	opts := &cfg.opts
 	run := func(c *cobra.Command, args []string) error { return cfg.run(c, args) }
-	root := &cobra.Command{Use: "shexpand FILE...", Short: "Statically expand Bash without executing commands", Version: "0.3.0", Args: cobra.MinimumNArgs(1), RunE: run, SilenceUsage: true}
+	root := &cobra.Command{Use: "shexpand FILE...", Short: "Statically expand Bash without executing commands", Version: "0.4.0", Args: cobra.MinimumNArgs(1), RunE: run, SilenceUsage: true}
 	f := root.PersistentFlags()
 	f.IntVar(&opts.Level, "level", 4, "Expansion level (0..5)")
 	f.StringVar(&opts.Root, "root", "", "Constrain entry files, sources and globs to DIR")
@@ -85,7 +106,7 @@ func New() *cobra.Command {
 	_ = root.MarkPersistentFlagDirname("source-dir")
 	f.StringArrayVar(&opts.SourceGroups, "source-group", nil, "Load saved source group NAME (repeatable)")
 	_ = root.RegisterFlagCompletionFunc("source-group", completeGroup)
-	root.AddCommand(groupCommand(opts))
+	root.AddCommand(groupCommand(opts), scanCommand(run))
 	f.StringVar(&cfg.print.Format, "format", "terminal", "terminal, plain, json, diff or bash")
 	f.DurationVar(&cfg.timeout, "timeout", 5*time.Second, "Analysis time budget")
 	f.StringArrayVar(&opts.Inputs.Values, "env", nil, "Supply NAME=value (repeatable)")
@@ -109,6 +130,9 @@ func New() *cobra.Command {
 	vars.Flags().BoolVar(&cfg.print.History, "history", false, "List assignment history")
 	vars.Flags().BoolVar(&cfg.print.Dependencies, "dependencies", false, "Show direct dependencies")
 	sub("sources", "Show the source dependency tree")
-	sub("tui", "Browse files, expansions and diagnostics interactively")
+	browser := sub("tui", "Browse files or pick a script from a directory")
+	browser.Use = "tui FILE... | DIR"
+	browser.Example = "  shexpand tui build.sh\n  shexpand tui --no-host-env ."
+	browser.Long = "Browse files or scan a single directory. In the file list use / to filter, Enter to analyze, and r to rescan. Press f in the report to return to the list."
 	return root
 }

@@ -80,6 +80,10 @@ func Parse(ctx context.Context, name string, r io.Reader) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseText(ctx, name, src)
+}
+
+func parseText(ctx context.Context, name, src string) (*File, error) {
 	if strings.ContainsRune(src, 0) {
 		return nil, fmt.Errorf("%s: NUL byte", name)
 	}

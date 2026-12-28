@@ -5,6 +5,8 @@
 | shexpand [expand\|analyze] FILE... | 静态展开，- 表示标准输入 |
 | shexpand vars FILE... | 查看变量、历史与依赖 |
 | shexpand sources FILE... | 查看 source 树 |
+| shexpand scan DIR | 递归查找脚本、配置片段和 source 引用 |
+| shexpand tui DIR | 递归扫描并选择一个文件分析 |
 | shexpand tui FILE... | 浏览文件、代码与诊断 |
 | shexpand group | 管理持久化的 source 映射与搜索目录 |
 
@@ -20,6 +22,39 @@ Level 1 读取环境，Level 2 跟踪脚本赋值。--env-prefix PATH 只导入 
 - --format bash 保留入口文件中的 source，在末尾附加诊断注释，输出前重新检查语法。输出仍可能含危险命令，切勿执行。
 - vars --history --dependencies 查看来源、引用位置、历史和直接依赖。
 - sources 按加载次序显示依赖树与可能的分支。
+
+## 递归扫描目录
+
+```sh
+shexpand scan testdata/source
+shexpand scan --format plain .
+shexpand scan --no-host-env --source-group sdk --format json .
+shexpand tui --root . scripts
+```
+
+`scan` 默认按路径列出文件，再列出引用位置、目标、解析状态和原因。上面第一条命令的部分输出如下。
+
+```text
+testdata/source/build.sh  [script]
+testdata/source/config/common.sh  [script, sourced]
+testdata/source/config/gcc.sh  [script, sourced]
+testdata/source/build.sh:2:1 -> testdata/source/config/common.sh  [RESOLVED]
+```
+
+- `script` 包括 `.sh`、`.bash` 和带 Bash、sh 或 dash 解释器声明的脚本，不要求执行权限。
+- `fragment` 包括 `.bashrc`、`.profile`、`.env` 等常见配置，也包括通过 Bash 语法检查且含有变量赋值、函数定义、导出、加载命令等特征的文本。普通文本和配置文件有时也符合这些规则。只有通用命令的无后缀脚本可能被漏掉。
+- `sourced` 表示静态分析通过 `source` 或 `.` 成功读取了目标。即使文件名或内容没有明显的 Shell 特征，也会列出目录内的这类目标。条件分支或未调用函数里的引用可能不会在运行时发生，参见 `UNKNOWN` 及原因。动态路径无法确定时保留表达式。
+- `--format plain` 每行仅输出一个路径。含换行的文件名请用 `--format json`。扫描 JSON 包含 `files`（路径、类别、是否被引用）、`source_dependencies` 和可选的 `warnings`，不含完整分析报告或变量表。终端和纯文本模式的警告写入 stderr。
+
+每个候选文件从独立的初始环境开始分析。默认 Level 4 追踪递归引用，沿用环境、路径映射、搜索目录和分组设置。传入 `--resolve-source=false` 或使用默认不解析引用的级别时，仅凭文件特征识别。扫描目录默认也是 source 的根，可用 `--root` 指定共同父目录。允许读取目录外的依赖时，目录外路径只出现在引用关系中。对第三方目录建议加 `--no-host-env`。
+
+遍历包含隐藏目录，跳过 `.git` 目录、符号链接、特殊文件和含 NUL 的文件。脚本内的显式引用仍遵守下文的路径规则。单文件解析上限为 1 MiB。已识别但超限或语法错误的脚本保留在列表中并给出警告。整个扫描默认限时 5 秒，大目录可加 `--timeout 30s`。
+
+### 在 TUI 中选择文件
+
+将单个目录传给 `tui` 后，列表显示相对路径和类别。用 j/k、方向键、gg/G 或翻页键移动。按 `/` 按路径过滤，支持粘贴，忽略大小写。输入时用上下键选择，Enter 打开选中文件，Esc 清空过滤。文件打开失败时仍可选择其他文件。
+
+在分析界面按 `f` 回到列表，保留筛选和光标。选择另一个入口会沿用当前级别、环境和 source 规则，重新计算脚本变量。列表中按 `r` 使用当前规则重新扫描，分析界面按 `r` 仅重新分析当前入口。列表未过滤时按 Esc 可回到上一份报告，按 q 退出。
 
 ## source 路径
 

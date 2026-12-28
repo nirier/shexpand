@@ -28,6 +28,7 @@ type browser struct {
 	r                           *model.Report
 	opts                        analyzer.Options
 	editor                      sourceEditor
+	picker                      filePicker
 	groups                      []string
 	nav                         navigation
 	width, height, focus        int
@@ -42,15 +43,26 @@ type loaded struct {
 }
 
 func Run(ctx context.Context, r *model.Report, opts analyzer.Options, load refresh) error {
+	return runBrowser(browser{ctx: ctx, r: r, opts: opts, mode: "Variables", load: load})
+}
+
+func runBrowser(m browser) error {
 	if !term.IsTerminal(os.Stdout.Fd()) || !term.IsTerminal(os.Stdin.Fd()) {
 		return fmt.Errorf("tui requires an interactive terminal")
 	}
-	m := browser{ctx: ctx, r: r, opts: opts, mode: "Variables", load: load}
-	_, err := tea.NewProgram(m, tea.WithContext(ctx), tea.WithEnvironment([]string{"TERM=xterm-256color"})).Run()
+	_, err := tea.NewProgram(m, tea.WithContext(m.ctx), tea.WithEnvironment([]string{"TERM=xterm-256color"})).Run()
 	return err
 }
-func (b browser) Init() tea.Cmd { return nil }
+func (b browser) Init() tea.Cmd {
+	if b.mode == "Scan" {
+		return b.scanDirectory
+	}
+	return nil
+}
 func (b browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if b.mode == "Scan" {
+		return b.updatePicker(msg)
+	}
 	switch x := msg.(type) {
 	case tea.WindowSizeMsg:
 		b.width, b.height = x.Width, x.Height
@@ -141,6 +153,11 @@ func (b browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return b.selectGroup(key)
 		}
 		switch key {
+		case "f":
+			if !b.busy && b.picker.dir != "" {
+				b.mode, b.focus, b.notice = "Scan", 3, ""
+				b.pos[3], b.nav = b.picker.cursor, navigation{}
+			}
 		case "p":
 			if !b.busy {
 				b.busy = true
@@ -229,6 +246,9 @@ func (b browser) line() string {
 	return strings.Join(rows, "\n")
 }
 func (b browser) rows(panel int) []string {
+	if panel == 3 && b.mode == "Scan" {
+		return b.picker.rows
+	}
 	f := b.r.Files[b.pos[0]]
 	var rows []string
 	switch panel {
@@ -260,6 +280,9 @@ func (b browser) rows(panel int) []string {
 				"w  save paths as group    p  select saved groups",
 				"Tab  complete/cycle    Right  accept    Enter  apply",
 				"Esc  cancel/back    Ctrl+u  clear input    q  quit",
+			}
+			if b.picker.dir != "" {
+				rows = append(rows, "f  return to directory scan")
 			}
 			if b.opts.AllowSourceOutsideRoot {
 				rows = append(rows, "--allow-source-outside-root")
@@ -337,6 +360,9 @@ func (b browser) View() tea.View {
 	if w < 64 || h < 15 {
 		return tea.NewView("shexpand · enlarge terminal to 64×15 · q quit")
 	}
+	if b.mode == "Scan" {
+		return b.pickerView()
+	}
 	groupLabel := ""
 	if len(b.opts.SourceGroups) != 0 {
 		groupLabel = "[" + clean(strings.Join(b.opts.SourceGroups, ", ")) + "]  "
@@ -347,6 +373,9 @@ func (b browser) View() tea.View {
 	top := b.topHeight()
 	main := lip.JoinHorizontal(lip.Top, b.panel(0, left, top), b.panel(1, middle, top), b.panel(2, w-left-middle, top))
 	help := " ? help · q quit · s tree · m map · i dir · w save · p groups · Tab focus · j/k gg/G · ^d/^u scroll · Enter inspect · / find · r reload"
+	if b.picker.dir != "" {
+		help = " f files ·" + help
+	}
 	if b.focus == 3 && b.mode == "Groups" {
 		help = " Enter switch · a add · x unload all · Space view · Esc back"
 	} else if b.mode == "Group" {

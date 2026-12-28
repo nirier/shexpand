@@ -70,7 +70,7 @@ type engine struct {
 	globErr     error
 }
 
-func Analyze(ctx context.Context, opts Options, files ...*parser.File) (*model.Report, error) {
+func newEngine(ctx context.Context, opts Options) (*engine, error) {
 	if opts.On("expand-glob") && opts.Root == "" {
 		return nil, fmt.Errorf("--expand-glob requires --root")
 	}
@@ -94,6 +94,15 @@ func Analyze(ctx context.Context, opts Options, files ...*parser.File) (*model.R
 		}
 		a.env = env
 	}
+	return a, nil
+}
+
+func Analyze(ctx context.Context, opts Options, files ...*parser.File) (*model.Report, error) {
+	a, err := newEngine(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	r := a.report
 	for _, f := range files {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

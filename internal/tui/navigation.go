@@ -58,7 +58,9 @@ func (b *browser) navigate(key string) bool {
 
 	i := b.focus
 	height := b.topHeight()
-	if i == 3 {
+	if b.mode == "Scan" {
+		height = b.height - 2
+	} else if i == 3 {
 		height = b.height - 2 - height
 	}
 	page := max(1, height-3) // two borders and a heading

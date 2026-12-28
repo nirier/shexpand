@@ -27,6 +27,21 @@ ARTIFACT="/data/simu/gcc14/${VERSION}"
 
 `VERSION` 需要执行命令才能获得，状态为 `UNRESOLVED`。`ARTIFACT` 的目录已知，状态为 `PARTIALLY_RESOLVED`。**预览仍然可能包含危险代码，禁止将输出传给 Shell 执行。** 对不可信输入建议使用 `--no-host-env` 和尽可能小的 `--root`，敏感信息可能通过引用进入报告。
 
+## 递归查找脚本与配置片段
+
+不知道从哪个文件开始时，可以扫描整个项目，或在 TUI 中挑选入口。
+
+```sh
+bin/shexpand scan testdata/source
+bin/shexpand scan --format plain .
+bin/shexpand scan --no-host-env --format json .
+bin/shexpand tui testdata
+```
+
+扫描会列出脚本、可能可被 Bash 加载的片段，以及 `source` 和 `.` 的引用位置。`sourced` 表示静态分析找到了指向该文件的引用。无后缀、不可执行的文件也能被识别。默认以扫描目录为访问边界。
+
+在目录列表中按 `/` 输入路径片段，用方向键选择，Enter 分析。按 `f` 返回列表换文件，按 `r` 重新扫描。详见[识别规则和限制](docs/cli.md#递归扫描目录)。
+
 ## 在本地查找 source 文件
 
 默认只在入口脚本所在目录及其子目录内加载文件。对可信脚本，可以加 `--allow-source-outside-root`，允许 `source` 和 `.` 从任意目录读取普通文件。请注意，文件内容可能出现在报告中。
