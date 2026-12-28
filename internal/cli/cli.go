@@ -75,12 +75,13 @@ func New() *cobra.Command {
 	var cfg config
 	opts := &cfg.opts
 	run := func(c *cobra.Command, args []string) error { return cfg.run(c, args) }
-	root := &cobra.Command{Use: "shexpand FILE...", Short: "Statically expand Bash without executing commands", Version: "0.2.0", Args: cobra.MinimumNArgs(1), RunE: run, SilenceUsage: true}
+	root := &cobra.Command{Use: "shexpand FILE...", Short: "Statically expand Bash without executing commands", Version: "0.3.0", Args: cobra.MinimumNArgs(1), RunE: run, SilenceUsage: true}
 	f := root.PersistentFlags()
 	f.IntVar(&opts.Level, "level", 4, "Expansion level (0..5)")
-	f.StringVar(&opts.Root, "root", "", "Constrain source and glob access")
-	f.StringArrayVar(&opts.SourceMaps, "source-map", nil, "Remap source path prefix FROM=TO inside root (repeatable)")
-	f.StringArrayVar(&opts.SourceDirs, "source-dir", nil, "Search DIR inside root for missing sources (repeatable)")
+	f.StringVar(&opts.Root, "root", "", "Constrain entry files, sources and globs to DIR")
+	f.BoolVar(&opts.AllowSourceOutsideRoot, "allow-source-outside-root", false, "Allow source and . to read files from any directory (trusted scripts only)")
+	f.StringArrayVar(&opts.SourceMaps, "source-map", nil, "Remap source path prefix FROM=TO (repeatable)")
+	f.StringArrayVar(&opts.SourceDirs, "source-dir", nil, "Search DIR for missing sources (repeatable)")
 	_ = root.MarkPersistentFlagDirname("source-dir")
 	f.StringArrayVar(&opts.SourceGroups, "source-group", nil, "Load saved source group NAME (repeatable)")
 	_ = root.RegisterFlagCompletionFunc("source-group", completeGroup)

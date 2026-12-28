@@ -3,6 +3,7 @@ package analyzer
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,6 +64,50 @@ func TestSourceSafety(t *testing.T) {
 		}
 	}
 	if !strings.Contains(r.Sources[0].Reason, "cycle") {
+		t.Fatal(r.Sources)
+	}
+}
+
+func TestAllowSourceOutsideRoot(t *testing.T) {
+	dir := t.TempDir()
+	p := fixture(t, dir, "app/build", "source ../shared/env; . mapped; . fallback; . ../shared")
+	fixture(t, dir, "shared/env", ". nested; . ../app/build; echo ../*.sh")
+	fixture(t, dir, "shared/nested", "NESTED=yes")
+	mapped := fixture(t, dir, "shared/config", "MAPPED=yes")
+	fixture(t, dir, "lib/fallback", "FALLBACK=yes")
+	o := level(4)
+	o.Root = filepath.Dir(p)
+	o.AllowSourceOutsideRoot = true
+	o.SourceMaps = []string{"mapped=" + mapped}
+	o.SourceDirs = []string{filepath.Join(dir, "lib")}
+	o.Flags = map[string]bool{"expand-glob": true}
+	r := analyzeFile(t, p, o)
+	for _, name := range []string{"NESTED", "MAPPED", "FALLBACK"} {
+		if r.Variables[name].Value != "yes" {
+			t.Fatal(name, r.Sources)
+		}
+	}
+	if len(r.Sources) != 6 || r.Sources[2].Reason != "source cycle" || !strings.Contains(r.Sources[5].Reason, "expected regular file") {
+		t.Fatal(r.Sources)
+	}
+	if !slices.ContainsFunc(r.Unresolved, func(x model.Result) bool { return x.Reason == "glob outside root" }) {
+		t.Fatal(r.Unresolved)
+	}
+}
+
+func TestSourceOutsideRootSymlink(t *testing.T) {
+	dir := t.TempDir()
+	p := fixture(t, dir, "app/build", ". link")
+	target := fixture(t, dir, "external", "LINK=yes")
+	if err := os.Symlink(target, filepath.Join(dir, "app/link")); err != nil {
+		t.Skip(err)
+	}
+	o := level(4)
+	if r := analyzeFile(t, p, o); r.Variables["LINK"].IsSet {
+		t.Fatal(r.Sources)
+	}
+	o.AllowSourceOutsideRoot = true
+	if r := analyzeFile(t, p, o); r.Variables["LINK"].Value != "yes" {
 		t.Fatal(r.Sources)
 	}
 }

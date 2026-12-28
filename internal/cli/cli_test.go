@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,28 @@ func TestRaw(t *testing.T) {
 		if err := c.ExecuteContext(t.Context()); err != nil || out.String() != src {
 			t.Fatal(err, out.String())
 		}
+	}
+}
+
+func TestAllowSourceOutsideRoot(t *testing.T) {
+	root := t.TempDir()
+	external := filepath.Join(t.TempDir(), "env.sh")
+	if err := os.WriteFile(external, []byte("VALUE=external"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	script := "source '" + filepath.ToSlash(external) + "'; echo $VALUE"
+	if got := invoke(t, script, "sources", "--level", "5"); !strings.Contains(got, "source outside root") {
+		t.Fatal(got)
+	}
+	if got := invoke(t, script, "expand", "--allow-source-outside-root"); !strings.Contains(got, "echo external") {
+		t.Fatal(got)
+	}
+	c := New()
+	c.SetErr(&bytes.Buffer{})
+	c.SetArgs([]string{"--root", root, "--allow-source-outside-root", external})
+	if err := c.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), "entry outside root") {
+		t.Fatal(err)
 	}
 }
 

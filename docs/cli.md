@@ -40,6 +40,13 @@ shexpand sources --root . \
 
 默认每个入口脚本的目录是各自的访问边界。若配置和脚本在同级目录，请用 `--root` 指定可信的共同父目录。映射和搜索不会扩大访问范围，也不会改写脚本。只在需要按文件名回退时使用搜索目录，注意检查同名文件的匹配结果。
 
+对可信脚本，可以用 `--allow-source-outside-root` 允许 `source` 和 `.` 从任意目录加载普通文件，包括绝对路径、`../`、符号链接、映射和搜索目录。TUI 的路径补全和目标校验也会允许这些目录。即使指定了 `--root`，该选项也会放开 source 的目录限制。入口脚本和 glob 仍受 `--root` 约束。
+
+```sh
+shexpand sources --allow-source-outside-root scripts/build.sh
+shexpand tui --root scripts --allow-source-outside-root scripts/build.sh
+```
+
 ## 保存和复用分组
 
 每个分组保存一套映射和搜索目录。可以按项目、工具链或环境命名，例如 `linux-sdk`、`构建环境`。名称以字母、数字或下划线开头，后面还允许点、连字符和内部空格。
@@ -62,7 +69,7 @@ shexpand group delete dev
 - 可重复使用 `--source-group`。映射仍按最长前缀匹配，同一前缀以后加载的组为准。命令行或 TUI 临时映射优先于同前缀的组内映射。
 - 搜索目录先查临时指定的目录，再按分组加载顺序和组内顺序查找，重复目录只保留首次出现的位置。
 - 保存时将本地目标和搜索目录转换为绝对路径。分组保存合并后的规则副本，不依赖原分组。切换工作目录后仍使用保存时的目标，调用时的根目录限制继续生效。
-- 只保存映射和目录，不保存环境变量、脚本、`--root` 或分析级别。每次启动都需显式选择分组。
+- 只保存映射和目录，不保存环境变量、脚本、`--root`、`--allow-source-outside-root` 或分析级别。每次启动都需显式选择分组。
 - 文件位于系统用户配置目录下的 `shexpand/source-groups/<名称>.json`。Linux 优先使用 `$XDG_CONFIG_HOME`，默认使用 `~/.config`。每个文件最多 1 MiB。
 
 ## 交互界面

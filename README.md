@@ -29,6 +29,12 @@ ARTIFACT="/data/simu/gcc14/${VERSION}"
 
 ## 在本地查找 source 文件
 
+默认只在入口脚本所在目录及其子目录内加载文件。对可信脚本，可以加 `--allow-source-outside-root`，允许 `source` 和 `.` 从任意目录读取普通文件。请注意，文件内容可能出现在报告中。
+
+```sh
+bin/shexpand tui --allow-source-outside-root scripts/build.sh
+```
+
 脚本引用了其他机器的路径时，可以把目录前缀映射到本地，也可以给缺失文件指定备用搜索目录。
 
 ```sh
@@ -52,7 +58,7 @@ bin/shexpand tui --root . --source-group work scripts/build.sh
 | 1 | 宿主环境和用户输入 |
 | 2 | 普通赋值、属性、引用与历史 |
 | 3 | 参数操作、算术、数组、花括号、波浪号、字段分割 |
-| 4（默认） | 受根目录约束的递归 source |
+| 4（默认） | 递归 source，默认受根目录约束 |
 | 5 | 选择或合并分支、有限循环、函数作用域 |
 
 Glob 始终需要显式的 `--expand-glob --root DIR`。`--help` 列出全部粒度选项。默认终端输出把预览和诊断分别写入标准输出和标准错误。解析失败或超过硬限制时命令返回非零。可恢复的分析问题保留在报告中。

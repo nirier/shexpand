@@ -132,7 +132,12 @@ func (b browser) completeSource() tea.Msg {
 		}
 		prefix, input = from+"=", to
 	}
-	for _, base := range b.sourceRoots() {
+	roots := b.sourceRoots()
+	if b.opts.AllowSourceOutsideRoot {
+		dir, _ := filepath.Split(input)
+		roots = []string{dir}
+	}
+	for _, base := range roots {
 		for _, path := range localMatches(base, input, e.kind == "source-dir") {
 			result.matches = append(result.matches, prefix+path)
 		}
@@ -140,7 +145,10 @@ func (b browser) completeSource() tea.Msg {
 	slices.Sort(result.matches)
 	result.matches = slices.Compact(result.matches)
 	if len(result.matches) == 0 {
-		result.notice = "No matching path inside root"
+		result.notice = "No matching path"
+		if !b.opts.AllowSourceOutsideRoot {
+			result.notice += " inside root"
+		}
 	}
 	return result
 }
@@ -258,10 +266,24 @@ func (b browser) validateSource() error {
 	if err != nil {
 		return err
 	}
+	info, err := b.statSourceTarget(path)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() || e.kind == "source-map" && info.Mode().IsRegular() {
+		return nil
+	}
+	return fmt.Errorf("invalid --%s target type", e.kind)
+}
+
+func (b browser) statSourceTarget(path string) (os.FileInfo, error) {
+	if b.opts.AllowSourceOutsideRoot {
+		return os.Stat(path)
+	}
 	for _, base := range b.sourceRoots() {
 		base, err := filepath.Abs(base)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		key, err := filepath.Rel(base, path)
 		if err != nil || !filepath.IsLocal(key) {
@@ -269,17 +291,10 @@ func (b browser) validateSource() error {
 		}
 		root, err := os.OpenRoot(base)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		info, err := root.Stat(key)
-		root.Close()
-		if err != nil {
-			return err
-		}
-		if info.IsDir() || e.kind == "source-map" && info.Mode().IsRegular() {
-			return nil
-		}
-		return fmt.Errorf("invalid --%s target type", e.kind)
+		defer root.Close()
+		return root.Stat(key)
 	}
-	return fmt.Errorf("destination outside root · restart with --root DIR")
+	return nil, fmt.Errorf("destination outside root · restart with --root DIR or --allow-source-outside-root")
 }

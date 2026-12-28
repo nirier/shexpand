@@ -261,6 +261,9 @@ func (b browser) rows(panel int) []string {
 				"Tab  complete/cycle    Right  accept    Enter  apply",
 				"Esc  cancel/back    Ctrl+u  clear input    q  quit",
 			}
+			if b.opts.AllowSourceOutsideRoot {
+				rows = append(rows, "--allow-source-outside-root")
+			}
 			for _, name := range b.opts.SourceGroups {
 				rows = append(rows, "--source-group "+name)
 			}

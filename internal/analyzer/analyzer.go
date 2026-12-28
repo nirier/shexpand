@@ -19,6 +19,7 @@ type Options struct {
 	Level                  int
 	Inputs                 environment.Inputs
 	Root                   string
+	AllowSourceOutsideRoot bool
 	Flags                  map[string]bool
 	SourceMaps, SourceDirs []string
 	SourceGroups           []string

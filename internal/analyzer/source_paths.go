@@ -65,8 +65,8 @@ func (a *engine) findSource(name, dir string) (string, *parser.File, error) {
 	name = filepath.Clean(name)
 	path := a.paths.primary(name, dir)
 	f, err := a.loadSource(path)
-	// Never probe an external original path. Only try local alternatives for
-	// absent or out-of-scope paths, not syntax, permission or cycle errors.
+	// Only try alternatives for absent or out-of-scope paths, not syntax,
+	// permission or cycle errors.
 	if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errOutsideRoot) {
 		return path, f, err
 	}
@@ -83,7 +83,7 @@ func (a *engine) findSource(name, dir string) (string, *parser.File, error) {
 			return path, nil, a.ctx.Err()
 		}
 		// With several entries, a directory may belong to a different root.
-		if key, e := filepath.Rel(a.base, fallback); e != nil || !filepath.IsLocal(key) {
+		if _, _, err := a.sourceAccess(fallback); err != nil {
 			continue
 		}
 		for _, rel := range names {
@@ -100,10 +100,23 @@ func (a *engine) findSource(name, dir string) (string, *parser.File, error) {
 	return path, nil, err
 }
 
-func (a *engine) loadSource(path string) (*parser.File, error) {
+// sourceAccess selects the root and filename for parser.OpenRegular.
+// Keep a.root intact for glob expansion, even in external source files.
+func (a *engine) sourceAccess(path string) (*os.Root, string, error) {
+	if a.AllowSourceOutsideRoot {
+		return nil, path, nil
+	}
 	key, err := filepath.Rel(a.base, path)
 	if err != nil || !filepath.IsLocal(key) {
-		return nil, errOutsideRoot
+		return nil, "", errOutsideRoot
+	}
+	return a.root, key, nil
+}
+
+func (a *engine) loadSource(path string) (*parser.File, error) {
+	root, key, err := a.sourceAccess(path)
+	if err != nil {
+		return nil, err
 	}
 	if a.active[path] {
 		return nil, fmt.Errorf("source cycle")
@@ -111,7 +124,7 @@ func (a *engine) loadSource(path string) (*parser.File, error) {
 	if f := a.cache[key]; f != nil {
 		return f, nil
 	}
-	fd, err := parser.OpenRegular(a.root, key)
+	fd, err := parser.OpenRegular(root, key)
 	if err != nil {
 		return nil, err
 	}

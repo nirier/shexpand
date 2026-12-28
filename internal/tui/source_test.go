@@ -115,6 +115,35 @@ func TestSourcePromptIsolation(t *testing.T) {
 	}
 }
 
+func TestSourcePromptOutsideRoot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, dir := range []string{"app", "shared"} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile("shared/env.sh", []byte("X=ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b := navigationBrowser()
+	b.opts.Root = "app"
+	b.opts.AllowSourceOutsideRoot = true
+	b.editor = sourceEditor{kind: "source-dir", text: "sh"}
+	press(&b, tea.KeyTab)
+	if filepath.ToSlash(b.editor.text) != "shared/" || b.validateSource() != nil {
+		t.Fatal(b.editor, b.notice)
+	}
+	b.editor = sourceEditor{kind: "source-map", text: "remote=shared/e"}
+	press(&b, tea.KeyTab)
+	if b.editor.text != "remote=shared/env.sh" || b.validateSource() != nil {
+		t.Fatal(b.editor, b.notice)
+	}
+	b.editor = sourceEditor{kind: "source-dir", text: "shared/env.sh"}
+	if err := b.validateSource(); err == nil {
+		t.Fatal("accepted a regular file as a search directory")
+	}
+}
+
 func TestLocalMatches(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.MkdirAll("project/config", 0700); err != nil {
